@@ -1,0 +1,34 @@
+cores: 96
+alignments: 4
+fastq2EZbakR: 3e5dea7aa76641c7dfa62243b70981d93330c836
+EZbakR: 9323b0a7fd82c02e030a464ae4b8997b97ac2531
+reference_url: https://ftp.ebi.ac.uk/pub/databases/gencode/Gencode_mouse/release_M25
+references:
+  GRCm38.primary_assembly.genome.fa: 3bc591be24b77f710b6ba5d41022fc5a
+  gencode.vM25.annotation.gtf: 0c38fc4ccbc731a2708fc91e7f1c2efd
+analysis:
+  min_reads: 30
+  min_feature_reads: 10
+  min_usage: 0.05
+  min_change: 0.10
+  min_fold: 1.5
+  fdr: 0.05
+upstream:
+  PE: false
+  strandedness: forward
+  aligner: star
+  star_index_params: "--sjdbOverhang 49"
+  umi_enabled: false
+  skip_trimming: false
+  control_samples: []
+  call_snps_without_ctl: true
+  mut_tracks: TC
+  minqual: 62
+  min_end_distance: 0
+  features: {genes: true, exons: true, threeputr: true}
+  call_threeputrs: false
+  run_rsem: false
+  make_tracks: true
+  track_format: bigwig
+  mutpos: true
+  final_output: {cB: true, cUP: false, arrow: false}

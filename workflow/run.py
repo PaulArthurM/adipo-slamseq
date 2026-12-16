@@ -1,0 +1,229 @@
+"""Prepare the local study and invoke the pinned Snakemake workflows."""
+import csv
+import gzip
+import hashlib
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+
+import yaml
+
+WORK = Path("work")
+UP = WORK / "upstream"
+CONFIG = yaml.safe_load(Path("config/pipeline.yaml").read_text())
+CAP = 600_000_000_000
+SUFFIXES = (".fq", ".fq.gz", ".fastq", ".fastq.gz")
+
+
+def run(*args, **kwargs):
+    subprocess.run(args, check=True, **kwargs)
+
+
+def bounded():
+    """Check effective cgroup v2 memory limits, including parent slices."""
+    for line in Path("/proc/self/cgroup").read_text().splitlines():
+        if line.startswith("0::"):
+            root = Path("/sys/fs/cgroup")
+            here = root / line[3:].lstrip("/")
+            while here.is_relative_to(root):
+                limit = here / "memory.max"
+                if limit.exists():
+                    value = limit.read_text().strip()
+                    if value.isdigit() and int(value) <= CAP:
+                        return True
+                here = here.parent
+    return False
+
+
+def manifest():
+    with open("config/samples.tsv") as handle:
+        rows = list(csv.DictReader(handle, delimiter="\t"))
+    expected = {(str(d), r) for d in (-2, 1, 3, 5, 7) for r in "ABC"}
+    if len(rows) != 15 or {(x["day"], x["replicate"]) for x in rows} != expected:
+        raise ValueError("Expected five days in each of three blocks")
+    for x in rows:
+        d, r = int(x["day"]), x["replicate"]
+        if (x["sample"] != f"DMSO_d{max(d, 0)}_{r}" or
+                x["folder"] != f"DMSO_d{abs(d)}_{r}" or float(x["tl"]) != 0.75):
+            raise ValueError(x["sample"])
+    return rows
+
+
+def locate(root, row):
+    directory = root / row["folder"]
+    files = sorted(p for p in directory.glob("*") if p.name.endswith(SUFFIXES))
+    if not files and not directory.exists() and row["url"]:
+        return None
+    if len(files) != 1:
+        raise ValueError(f"{directory}: expected one single-end FASTQ, found {len(files)}. "
+                         "Check the mount or merge verified lanes first.")
+    path = files[0]
+    opener = gzip.open if path.suffix == ".gz" else open
+    with opener(path, "rb") as stream:
+        name, seq, sep, qual = [stream.readline().rstrip() for _ in range(4)]
+    if (not name.startswith(b"@") or not sep.startswith(b"+") or not seq or
+            len(seq) != len(qual) or re.search(rb'(/2$| 2:[YN]:)', name)):
+        raise ValueError(f"Check FASTQ format and mate orientation in {path}")
+    return path.resolve()
+
+
+def digest(path, algorithm="sha256"):
+    with path.open("rb") as handle:
+        return hashlib.file_digest(handle, algorithm).hexdigest()
+
+
+def fetch(url, path, expected):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    algorithm = "md5" if len(expected) == 32 else "sha256"
+    if path.exists() and digest(path, algorithm) == expected:
+        return
+    tmp = path.with_suffix(".partial")
+    run("curl", "-fLsS", "--retry", "4", "-o", tmp, url)
+    if digest(tmp, algorithm) != expected:
+        raise ValueError(f"Checksum mismatch for {url}")
+    tmp.replace(path)
+
+
+def write_changed(path, content):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if not path.exists() or path.read_text() != content:
+        path.write_text(content)
+
+
+def stage(root, rows, check=False):
+    sources = [(x, locate(root, x)) for x in rows]
+    if len({p for _, p in sources if p}) != sum(p is not None for _, p in sources):
+        raise ValueError("Duplicated FASTQ path")
+    paths = {}
+    audit = ["sample\tsource\tsha256"]
+    for x, source in sources:
+        sample = x["sample"]
+        print(sample, source or x["run"], flush=True)
+        if check:
+            continue
+        if source is None:
+            source = (WORK / "ena" / (x["run"] + ".fastq.gz")).resolve()
+            fetch(x["url"], source, x["md5"])
+        sha = digest(source)
+        directory = (WORK / "reads" / sample).resolve()
+        directory.mkdir(parents=True, exist_ok=True)
+        target = directory / "reads.fastq.gz"
+        marker = directory / ".sha256"
+        if not target.exists() or not marker.exists() or marker.read_text() != sha:
+            tmp = directory / "partial"
+            tmp.unlink(missing_ok=True)
+            if source.suffix == ".gz":
+                run("gzip", "-t", source)
+                tmp.symlink_to(source)
+            else:
+                with tmp.open("wb") as out:
+                    run("gzip", "-nc", source, stdout=out)
+            tmp.replace(target)
+            marker.write_text(sha)
+        paths[sample] = str(directory)
+        audit.append(f"{sample}\t{source}\t{sha}")
+    if not check:
+        if len({a.split("\t")[-1] for a in audit[1:]}) != len(rows):
+            raise ValueError("Identical FASTQ content in multiple libraries")
+        write_changed(WORK / "inputs.tsv", "\n".join(audit) + "\n")
+    return paths
+
+
+def references():
+    for name, md5 in CONFIG["references"].items():
+        dest = (WORK / "refs" / name).resolve()
+        archive = Path(str(dest) + ".gz")
+        fetch(CONFIG["reference_url"] + "/" + archive.name, archive, md5)
+        if not dest.exists() or dest.stat().st_mtime < archive.stat().st_mtime:
+            tmp = dest.with_suffix(".partial")
+            with gzip.open(archive) as inp, tmp.open("wb") as out:
+                shutil.copyfileobj(inp, out)
+            tmp.replace(dest)
+
+
+def software():
+    hashes = {
+        "fastq2EZbakR": "f1aacf8280762dae5a37a466cded0bb96bd88b12627c0854a8f0108ac5194b5d",
+        "EZbakR": "60c3f713d28fe8ce7f241c57f0c518abde12fe7482035fb5490acbc81b8a0a75",
+    }
+    for name, sha in hashes.items():
+        archive = WORK / (name + ".tar.gz")
+        fetch(f"https://codeload.github.com/isaacvock/{name}/tar.gz/{CONFIG[name]}", archive, sha)
+    base = WORK / ("fastq2EZbakR-" + CONFIG["fastq2EZbakR"])
+    if not (base / ".ready").exists():
+        with tarfile.open(WORK / "fastq2EZbakR.tar.gz") as tar:
+            tar.extractall(WORK, filter="data")
+        (base / ".ready").touch()
+    UP.mkdir(exist_ok=True)
+    link = UP / "workflow"
+    if not link.exists():
+        link.symlink_to((base / "workflow").resolve(), target_is_directory=True)
+    if link.resolve() != (base / "workflow").resolve():
+        raise ValueError("Upstream version changed. Use a fresh working directory.")
+    lib = WORK / "R"
+    lib.mkdir(exist_ok=True)
+    fetch("https://bioconductor.org/packages/3.20/data/annotation/src/contrib/"
+          "GenomeInfoDbData_1.2.13.tar.gz", WORK / "info.tar.gz",
+          "8798e58b89d84d9fa6a85f2191704668")
+    for filename in ("info", "EZbakR"):
+        stamp = lib / ("." + filename)
+        archive = WORK / (filename + ".tar.gz")
+        version = digest(archive) + digest(Path("pixi.lock"))
+        if not stamp.exists() or stamp.read_text() != version:
+            run("R", "CMD", "INSTALL", "-l", lib, archive)
+            stamp.write_text(version)
+    return yaml.safe_load((base / "config/config.yaml").read_text())
+
+
+def prepare(paths):
+    cfg = software()
+    cfg.update(CONFIG["upstream"])
+    cfg.update(samples=paths, sra_accessions=[], genome=str((WORK / "refs/GRCm38.primary_assembly.genome.fa").resolve()),
+               annotation=str((WORK / "refs/gencode.vM25.annotation.gtf").resolve()),
+               indices="data/indices/star_index")
+    write_changed(UP / "config/config.yaml", yaml.safe_dump(cfg, sort_keys=False))
+    write_changed(WORK / "parameters.tsv", "name\tvalue\n" + "".join(
+        f"{key}\t{value}\n" for key, value in CONFIG["analysis"].items()))
+
+
+def main(action):
+    rows = manifest()
+    root = Path(os.environ.get("FASTQ_ROOT", "data/fastq_by_sample")).resolve()
+    if action not in {"check", "download", "preprocess", "all"}:
+        sys.exit("Unknown action")
+    if not root.is_dir():
+        sys.exit("Set FASTQ_ROOT to your fastq_by_sample directory")
+    if action == "check":
+        stage(root, rows, check=True)
+        return
+    if not bounded():
+        if os.getenv("ADIPO_SCOPED") or not shutil.which("systemd-run"):
+            sys.exit("A cgroup v2 memory.max of 600000000000 bytes or less is required.")
+        os.environ["ADIPO_SCOPED"] = "1"
+        run("systemd-run", "--user", "--scope", "-p", f"MemoryMax={CAP}",
+            sys.executable, __file__, action)
+        return
+    os.environ.update(OPENBLAS_NUM_THREADS="1", MKL_NUM_THREADS="1", OMP_NUM_THREADS="1",
+                      CONDA_CHANNEL_PRIORITY="strict")
+    paths = stage(root, rows)
+    references()
+    prepare(paths)
+    if action == "download":
+        return
+    common = ["snakemake", "--cores", str(CONFIG["cores"]), "--rerun-incomplete",
+              "--default-resources", "mem_mb=24000"]
+    run(*common, "--use-conda", "--conda-frontend", "conda",
+        "--set-threads", "align=16", "--resources", "mem_mb=540000",
+        f"alignment_slots={CONFIG['alignments']}", "--set-resources",
+        "align:alignment_slots=1", "align:mem_mb=96000", "index:mem_mb=120000",
+        "--", "all", cwd=UP)
+    if action == "all":
+        run(*common, "--resources", "mem_mb=540000", "--", "all")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1])
