@@ -6,3 +6,39 @@ local.env
 __pycache__/
 *.pyc
 .Rhistory
+
+# Local environments
+.pixi/
+.venv/
+local.env
+.env
+
+# Workflow outputs
+.snakemake/
+work/
+results/
+logs/
+backup/
+
+# Local archives and development patches
+*.tar.gz
+*.zip
+*.patch
+
+# Sequencing files
+*.bam
+*.bai
+*.fastq.gz
+*.fq.gz
+*.bw
+*.bigwig
+
+# Python and R
+__pycache__/
+*.pyc
+.Rhistory
+.RData
+.Rproj.user/
+
+# Operating system
+.DS_Store
