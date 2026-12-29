@@ -217,6 +217,7 @@ Keep this restricted input outside Git.
 
 ```bash
 pixi install --locked
+pixi run Rscript --vanilla analysis/sensitivity/calibration_audit/test_eligibility.R
 pixi run calibration-audit --test --f100
 pixi run calibration-audit --f100
 ```
@@ -229,6 +230,16 @@ the parent directory. The candidate comes directly from the saved F100 rows.
 The audit checks all 15 starts and controls, convergence, the strict
 objective screen, component ordering and the score on the current counts.
 No grid search, alignment or preprocessing runs in this comparison.
+
+The audit prints and saves `eligibility_check.tsv` with one row for each
+day and branch. The counts must agree exactly for all eight raw baseline
+comparisons. A mismatch also produces `eligibility_discrepancies.tsv`
+with the affected XF identifiers, model and support pair counts, and
+tested and eligible flags. An empty discrepancy table indicates a
+summary-only inconsistency. If the server run fails, completed tables
+are retained in a new `f100/failed-*` directory printed on stderr.
+Existing successful outputs are preserved. The decompressed cB and
+temporary R files are excluded.
 
 The existing downstream checks apply to the reconstructed production branch.
 The comparison allows numerical differences between F100 and production.

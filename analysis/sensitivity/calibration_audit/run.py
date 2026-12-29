@@ -65,6 +65,18 @@ def enforce_limit():
                               sys.executable, str(HERE / "run.py"), *sys.argv[1:]])
 
 
+def preserve_diagnostics(scratch, destination):
+    # Keep completed audit tables, never a partially decompressed cB or
+    # temporary R files. A failed run must not replace successful outputs.
+    tables = [p for p in Path(scratch).iterdir()
+              if p.is_file() and p.name.endswith((".tsv", ".tsv.gz"))]
+    if tables:
+        failed = Path(tempfile.mkdtemp(prefix="failed-", dir=destination))
+        for table in tables:
+            table.replace(failed / table.name)
+        print(f"F100 validation failed. Diagnostic tables saved in {failed}", file=sys.stderr)
+
+
 def main():
     os.chdir(ROOT)
     args = sys.argv[1:]
@@ -126,8 +138,12 @@ def main():
     destination.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=destination) as scratch:
         os.environ["TMPDIR"] = str(Path(scratch).resolve())
-        subprocess.run(["Rscript", "--vanilla", str(HERE / "audit.R"), scratch,
-                        "test" if fixture else "study", mode], input=source, text=True, check=True)
+        result = subprocess.run(["Rscript", "--vanilla", str(HERE / "audit.R"), scratch,
+                                 "test" if fixture else "study", mode], input=source, text=True)
+        if result.returncode:
+            if mode == "f100" and not fixture:
+                preserve_diagnostics(scratch, destination)
+            sys.exit(result.returncode)
         if not fixture:
             if mode == "audit":
                 (Path(scratch) / "revision.txt").write_text(

@@ -52,11 +52,8 @@ stability_summary <- rbindlist(list(
   contrast_stats("broad_log2FC","broad_FDR","broad")
 ))
 write_audit(stability_summary,"stability_summary.tsv")
-for (branch in c("production","F100")) {
-  raw <- eligibility_summary[stage=="raw"]
-  stopifnot(all(stability_summary[measure=="apparent"][[branch]]==
-                raw[[branch]][match(paste(day_label[days],"vs -2"),raw$contrast)]))
-}
+source(file.path(audit_dir,"eligibility_check.R"))
+check_eligibility(stability_summary,eligibility_summary,paired,eligible)
 calls <- paired[,.(apparent_changed=sum(call_changed),relative_changed=sum(relative_call_changed),
                    robust_changed=sum(robust_changed),
                    apparent_hits_production=sum(call_production!="inconclusive",na.rm=TRUE),

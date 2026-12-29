@@ -170,11 +170,12 @@ interaction <- function(x,field) {
 }
 series <- rbindlist(lapply(stages,function(st) {
   x <- medians[stage==st & day %in% c(1L,3L)]
-  a <- interaction(x,"production")
-  b <- interaction(x,"F100")
-  stopifnot(identical(a$replicate,b$replicate))
-  data.table(stage=st,replicate=a$replicate,production=a$fold,F100=b$fold,
-             delta_log2=log2(b$fold/a$fold),direction_changed=sign(a$fold-1)!=sign(b$fold-1))
+  pair <- merge(interaction(x,"production"),interaction(x,"F100"),by="replicate",
+                suffixes=c("_production","_F100"))
+  stopifnot(nrow(pair)==3L)
+  pair[,.(stage=st,replicate,production=fold_production,F100=fold_F100,
+          delta_log2=log2(fold_F100/fold_production),
+          direction_changed=sign(fold_production-1)!=sign(fold_F100-1))]
 }))
 write_audit(series,"hallmark_series.tsv")
 interaction_summary <- series[, {
