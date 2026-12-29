@@ -3,8 +3,10 @@
 This standalone task starts from the completed masked cB and reviewed F100
 tables. It never invokes the production launcher or Snakemake. Run from
 the repository root on the configured Linux server, one job at a time.
-Use a Pixi version supporting the repository lock and a system `patch`
-executable. Allow temporary space for the uncompressed cB and R tables.
+Use a Pixi version supporting the repository lock. The installer uses
+Pixi's Git to apply the diff inside the extracted source, with parent
+repository discovery disabled. Allow temporary space for the uncompressed
+cB and R tables.
 
 ```bash
 pixi install --locked
@@ -93,3 +95,57 @@ and calls must agree. The study checks 297,153 observations and 11
 adjusted Adipoq zero lower bounds. These checks use the reviewed F100
 results, never the old multistart columns. Production activation and
 fresh FASTQ processing are separate steps.
+
+## Biological concordance of the preserved native run
+
+From the repository root on Linux, with the original masked cB, pinned
+archive, reviewed F100 tables and preserved diagnostics in place, run
+
+```bash
+pixi run validate-patched-ezbakr --concordance results/qc/patched_ezbakr/failed-0ajiw6bc/
+```
+
+The command reads the preserved native tables and performs one independent
+native fit in a fresh verified library. It does not rerun the calibration
+experiments, rebuild the cB or edit either input directory. If a systemd
+scope is required, the shared launcher restarts the invoking script with
+its original arguments and verifies the effective memory ceiling again.
+
+The printed path identifies a new `results/qc/patched_ezbakr/concordance-*.tar.gz`.
+Retrieve that single archive. It contains compact TSV reports, not full
+gene-level kinetics, input reads or package files.
+
+- `strict_validation.tsv` is the original report copied byte for byte.
+  The strict checks and their outcome are separate from the descriptive
+  review. `strict_build.tsv` and `build.tsv` identify the two installations.
+- `repeat_summary.tsv` compares every saved native rate, dropout,
+  fraction and kinetic field to the repeat by key at the same TSV
+  precision. A zero `different` count means exact agreement of exported
+  values. A nonzero count is reported even for very small differences.
+- `signed_differences.tsv` and `bias_summary.tsv` describe native minus
+  F100 fraction and natural-log degradation differences by library and
+  across library medians. Consistent signs suggest a systematic shift
+  for review. These are descriptive summaries without new tests.
+- `membership_changes.tsv`, `eligibility_changes.tsv` and
+  `eligibility_summary.tsv` identify missing and gained keys, support
+  changes and matched-pair counts. Gained and lost are relative to F100.
+  A stable total can conceal exchanges of individual genes.
+- `stability_summary.tsv`, `stability_changes.tsv`, `omnibus_summary.tsv`
+  and `omnibus_changes.tsv` use the production model on preserved raw
+  native kinetics. Each branch retains its own eligible test family.
+  Call changes and reversals use shared XF and day keys. A significant
+  reversal requires opposite signs and BH FDR below the configured
+  threshold in both fits. Positive log2 half-life changes indicate
+  apparent stabilization. The changes table includes significant
+  direction changes in either fit, changed calls and pair counts.
+- `hallmark_medians.tsv`, `hallmark_trajectories.tsv`,
+  `hallmark_series.tsv`, `hallmark_interaction.tsv` and `adipoq.tsv`
+  compare raw and adjusted estimates. Medians use shared finite rates
+  inside the fixed F100 sets, without the stability eligibility filter.
+  The interaction reports the shared-set F100 estimate alongside the
+  original F100 result. Adipoq retains zero and infinite interval bounds.
+
+For a disposable regression check, `pixi run validate-patched-ezbakr --test --concordance`
+uses the existing synthetic fixture and simulates exchanged genes and a
+significant reversal in the temporary reference only. It checks the
+archive and removes the fixture on exit.

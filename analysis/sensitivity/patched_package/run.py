@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tarfile
 import tempfile
 
 import yaml
@@ -35,14 +36,53 @@ def check_inputs():
             raise FileNotFoundError(f"Missing validation input: {path}")
 
 
+def check_saved(directory):
+    names = ["build.tsv", "validation.tsv", "mutation_rates.tsv", "dropout.tsv"]
+    names.extend(f"{stage}_{kind}.tsv.gz"
+                 for stage in ("raw", "adjusted") for kind in ("fractions", "kinetics"))
+    for name in names:
+        if not (directory / name).is_file():
+            raise FileNotFoundError(f"Missing saved native output: {directory / name}")
+
+
+def archive_review(scratch, saved, fixture):
+    # Only compact summaries and selected gene-level changes enter the archive.
+    report = scratch / "review"
+    report.mkdir()
+    for file in scratch.glob("*.tsv"):
+        file.replace(report / file.name)
+    for name in ("validation.tsv", "build.tsv", "stability_keys.tsv", "omnibus_keys.tsv"):
+        path = saved / name
+        if path.is_file():
+            (report / f"strict_{name}").write_bytes(path.read_bytes())
+    archive = scratch / "concordance.tar.gz"
+    with tarfile.open(archive, "w:gz") as tar:
+        for file in sorted(report.iterdir()):
+            tar.add(file, arcname=file.name)
+    if fixture:
+        with tarfile.open(archive) as tar:
+            assert tar.extractfile("strict_validation.tsv").read() == (saved / "validation.tsv").read_bytes()
+            assert all(name.endswith(".tsv") for name in tar.getnames())
+    else:
+        dest = OUTPUT / f"concordance-{scratch.name}.tar.gz"
+        archive.replace(dest)
+        print(f"Biological concordance archive: {dest}")
+
+
 def main():
     os.chdir(ROOT)
-    fixture = sys.argv[1:] == ["--test"]
-    if not fixture and sys.argv[1:]:
-        sys.exit("Usage: run.py [--test]")
+    args = sys.argv[1:]
+    fixture = "--test" in args
+    args = [arg for arg in args if arg!="--test"]
+    concordance = bool(args) and args[0]=="--concordance"
+    if args and (not concordance or len(args)>2 or (fixture and len(args)>1)):
+        sys.exit("Usage: run.py [--test] [--concordance [saved_directory]]")
+    saved = Path(args[1]) if len(args)==2 else OUTPUT / "failed-0ajiw6bc"
     if not fixture:
         enforce_limit()
         check_inputs()
+        if concordance:
+            check_saved(saved)
     for name in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS", "R_DATATABLE_NUM_THREADS"):
         os.environ[name] = "1"
     OUTPUT.mkdir(parents=True, exist_ok=True)
@@ -62,14 +102,30 @@ def main():
             from fixture import make_reference
             reference = scratch / "reference"
             cb = make_reference(archive, reference)
-        result = subprocess.run(["Rscript", "--vanilla", str(HERE / "validate.R"),
-                                 str(library), ezbakr_build.REVISION, str(scratch),
-                                 str(cb), str(reference), "test" if fixture else "study"])
+        inputs = [str(library), ezbakr_build.REVISION, str(scratch),
+                  str(cb), str(reference), "test" if fixture else "study"]
+        if fixture and concordance:
+            saved = scratch / "saved"
+            saved.mkdir()
+            baseline = inputs.copy()
+            baseline[2] = str(saved)
+            subprocess.run(["Rscript", "--vanilla", str(HERE / "validate.R"), *baseline],check=True)
+            subprocess.run(["Rscript", "--vanilla", str(HERE / "test_concordance.R"),
+                            str(reference), "prepare"],check=True)
+        script = "concordance.R" if concordance else "validate.R"
+        if concordance:
+            inputs.append(str(saved))
+        result = subprocess.run(["Rscript", "--vanilla", str(HERE / script), *inputs])
         if result.returncode:
             if not fixture:
                 preserve_diagnostics(scratch, OUTPUT)
             sys.exit(result.returncode)
-        if not fixture:
+        if concordance:
+            if fixture:
+                subprocess.run(["Rscript", "--vanilla", str(HERE / "test_concordance.R"),
+                                str(scratch), "check"],check=True)
+            archive_review(scratch,saved,fixture)
+        elif not fixture:
             for file in scratch.glob("*.tsv*"):
                 file.replace(OUTPUT / file.name)
             print(f"Patched EZbakR validation saved in {OUTPUT}")

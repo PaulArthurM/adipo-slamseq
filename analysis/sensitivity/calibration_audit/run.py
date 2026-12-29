@@ -62,7 +62,7 @@ def enforce_limit():
         sys.exit("Cannot verify the audit memory ceiling")
     os.environ["CALIBRATION_SCOPED"] = "1"
     os.execvp("systemd-run", ["systemd-run", "--user", "--scope", "-p", f"MemoryMax={cap}",
-                              sys.executable, str(HERE / "run.py"), *sys.argv[1:]])
+                              sys.executable, str(Path(sys.argv[0]).resolve()), *sys.argv[1:]])
 
 
 def preserve_diagnostics(scratch, destination):
