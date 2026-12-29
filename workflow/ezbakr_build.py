@@ -1,5 +1,6 @@
 """Build the verified convergence variant in a new, isolated R library."""
 import hashlib
+import os
 from pathlib import Path
 import subprocess
 import tarfile
@@ -21,6 +22,22 @@ def verify(path, expected):
         raise ValueError(f"SHA-256 mismatch for {path}: {actual} != {expected}")
 
 
+def apply_optimizer_patch(root):
+    """Apply only to the verified, freshly extracted package tree."""
+    root = root.resolve()
+    source = root / "R/Fractions.R"
+    verify(source, ORIGINAL)
+    # Ignore inherited repository overrides and stop discovery before Git
+    # reaches the project, even when the build directory is nested in it.
+    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    env.update(GIT_CEILING_DIRECTORIES=str(root.parent),
+               GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+    subprocess.run(["git", "apply", "-p1", "--whitespace=error", str(PATCH_FILE.resolve())],
+                   cwd=root, env=env, check=True, stdin=subprocess.DEVNULL)
+    verify(source, PATCHED)
+    return source
+
+
 def install(archive, library):
     """Return the verified source path and install only into a fresh library."""
     if yaml.safe_load(Path("config/pipeline.yaml").read_text())["EZbakR"] != REVISION:
@@ -32,11 +49,7 @@ def install(archive, library):
         with tarfile.open(archive) as tar:
             tar.extractall(scratch, filter="data")
         root = Path(scratch) / f"EZbakR-{REVISION}"
-        source = root / "R/Fractions.R"
-        verify(source, ORIGINAL)
-        subprocess.run(["patch", "-p1", "-F0", "-i", str(PATCH_FILE.resolve())],
-                       cwd=root, check=True, stdin=subprocess.DEVNULL)
-        verify(source, PATCHED)
+        source = apply_optimizer_patch(root)
         subprocess.run(["R", "CMD", "INSTALL", "-l", str(library.resolve()), str(root)],
                        check=True)
         # A local archive install has no RemoteSha. Retain the checked source
