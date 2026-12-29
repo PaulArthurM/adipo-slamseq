@@ -1,0 +1,25 @@
+revision: 907b16cb8c3c27c2fab506b187fb61a01ca81ff9
+archive_sha256: 8cb2e2153a5df1f4fbb9329934094464e1d26b40cc03c92a9f577c1721e19dd1
+pas_sha256: 2466fbdc45b7b368a217e3c24f580fb7f4e844bdcfb3ce2c18e68ccb7718a942
+samples: [DMSO_d1_A, DMSO_d1_B, DMSO_d1_C, DMSO_d3_A, DMSO_d3_B, DMSO_d3_C]
+gtf: work/refs/gencode.vM25.annotation.gtf
+fasta: work/refs/GRCm38.primary_assembly.genome.fa
+seed: 42
+fit:
+  read_len: 50
+  ncores: 8
+  num_pas_thre: 25
+  frac_pas_thre: 0.05
+  dist_thre: 600
+  num_thre: 50
+report:
+  fdr: 0.01
+  effect: 0.10
+  min_spacing: 200
+  min_assigned: 50
+  floor: 1.e-300
+  labels: 5
+  heatmap_per_direction: 15
+  width_mm: 180
+  height_mm: 225
+  dpi: 450

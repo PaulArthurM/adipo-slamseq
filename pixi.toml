@@ -26,6 +26,11 @@ bioconductor-dexseq = "*"
 bioconductor-limma = "*"
 
 [tasks]
+maaper-test = "pixi run --locked -m analysis/apa/maaper/pixi.toml pilot test"
+maaper-check = "pixi run --locked -m analysis/apa/maaper/pixi.toml pilot check"
+maaper-pilot = "pixi run --locked -m analysis/apa/maaper/pixi.toml pilot pilot"
+maaper-figure = "pixi run --locked -m analysis/apa/maaper/pixi.toml pilot figure"
+maaper-qc = "pixi run --locked -m analysis/apa/maaper/pixi.toml pilot qc"
 check = "python workflow/run.py check"
 download = "python workflow/run.py download"
 preprocess = "python workflow/run.py preprocess"

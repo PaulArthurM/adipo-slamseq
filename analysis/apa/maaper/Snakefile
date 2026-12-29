@@ -1,0 +1,92 @@
+"""Standalone pilot. Target directories are published only after successful steps."""
+from pathlib import Path
+import os
+import yaml
+
+base = "analysis/apa/maaper/"
+cfg = yaml.safe_load(Path(base + "config.yaml").read_text())
+work = "work/maaper/"
+out = "results/maaper/d3_vs_d1/"
+samples = cfg["samples"]
+archive = work + "references/MAAPER.tar.gz"
+pas = work + "references/mouse.PAS.mm10.rds"
+library = work + "library/MAAPER"
+bams = expand(work + "bam/{sample}.bam", sample=samples)
+native = out + "native"
+qcdir = out + "qc"
+tables = out + "tables"
+figures = out + "figures"
+lock = base + "pixi.lock"
+shared = [base + "common.R", base + "stage.py", lock]
+budget = int(os.environ.get("MAAPER_BUDGET_MB",200000))
+
+rule pilot:
+    input: figures, tables, qcdir, native
+
+rule check:
+    input: library, pas
+
+rule download:
+    output: archive, pas
+    params: revision=cfg["revision"], archive_hash=cfg["archive_sha256"], pas_hash=cfg["pas_sha256"]
+    resources: mem_mb=1000
+    log: "logs/maaper/download.log"
+    shell: "python -c 'from analysis.apa.maaper.run import references; references()' >> {log:q} 2>&1"
+
+rule qc:
+    input: tables, qcdir
+
+rule figure:
+    input:
+        tables, qcdir, base + "figure2.R", *shared
+    output: directory(figures)
+    params: report=cfg["report"], seed=cfg["seed"]
+    threads: 1
+    resources: mem_mb=4000
+    log: "logs/maaper/figure.log"
+    shell: "python analysis/apa/maaper/stage.py figure {output:q} >> {log:q} 2>&1"
+
+rule install:
+    input: archive, base + "check.R", base + "run.py", lock
+    output: directory(library)
+    params: revision=cfg["revision"], checksum=cfg["archive_sha256"]
+    resources: mem_mb=4000
+    log: "logs/maaper/install.log"
+    shell: "python -c 'from analysis.apa.maaper.run import install; install()' >> {log:q} 2>&1"
+
+rule prepare:
+    input:
+        bam="work/upstream/results/align/{sample}.bam",
+        code=base + "prepare_bams.py", lock=lock
+    output:
+        bam=work + "bam/{sample}.bam",
+        index=work + "bam/{sample}.bam.bai",
+        stats=work + "bam/{sample}.json"
+    wildcard_constraints: sample="|".join(samples)
+    threads: 4
+    resources: mem_mb=8000, bam_slots=1
+    log: "logs/maaper/{sample}.log"
+    shell: "python analysis/apa/maaper/prepare_bams.py {input.bam:q} {output.bam:q} {threads} >> {log:q} 2>&1"
+
+rule fit:
+    input:
+        library, pas, cfg["gtf"], bams, [x + ".bai" for x in bams],
+        base + "run_maaper.R", *shared
+    output: directory(native)
+    params: fit=cfg["fit"], seed=cfg["seed"], checksum=cfg["pas_sha256"], order=samples
+    threads: 8
+    resources: mem_mb=min(budget,100000)
+    log: "logs/maaper/fit.log"
+    shell: "python analysis/apa/maaper/stage.py fit {output:q} >> {log:q} 2>&1"
+
+rule summarize:
+    input:
+        native, cfg["gtf"], cfg["fasta"], pas, bams, [x + ".bai" for x in bams],
+        expand(work + "bam/{sample}.json", sample=samples),
+        base + "summarize.R", base + "sequence_qc.py", *shared
+    output: directory(qcdir), directory(tables)
+    params: report=cfg["report"]
+    threads: 1
+    resources: mem_mb=min(budget,32000)
+    log: "logs/maaper/summary.log"
+    shell: "python analysis/apa/maaper/stage.py summarize {output:q} >> {log:q} 2>&1"
