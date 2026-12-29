@@ -3,9 +3,9 @@ CB = "work/upstream/results/cB/cB.csv.gz"
 GTF = "work/upstream/annotations/annotated_threepUTR_annotation.gtf"
 SHARED = ["config/samples.tsv", "work/parameters.tsv", "workflow/common.R",
           "work/R/.EZbakR", "work/R/.info", "pixi.lock"]
-GENES = ["counts", "mutation_rates", "library_qc", "fractions", "kinetics"]
+GENES = ["counts", "mutation_rates", "library_qc", "fractions", "kinetics", "multistart_qc", "kinetic_support"]
 MODELS = ["normalized", "abundance_overall", "abundance", "stability_support",
-          "stability", "stability_overall"]
+          "stability", "stability_overall", "reference_shifts", "paired_changes"]
 APA = ["apa_qc", "apa_features", "terminal_counts", "terminal_usage", "apa"]
 
 
@@ -18,7 +18,7 @@ rule all:
 
 rule genes:
     input:
-        CB, "workflow/genes.R", SHARED,
+        CB, "workflow/genes.R", "workflow/multistart.R", SHARED,
     output:
         expand("results/{name}.tsv", name=GENES),
     threads: 4

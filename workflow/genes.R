@@ -9,12 +9,22 @@ write_table(cb[, .(reads=sum(n), informative_T=sum(n*nT), conversion=sum(n*TC)/s
                by=sample],"library_qc")
 counts <- count_matrix(cb,"XF")
 write_table(as.data.table(counts,keep.rownames="XF"),"counts")
-obj <- EZbakRData(cb, as.data.frame(meta))
-obj <- EstimateFractions(obj, features="XF", filter_cols="XF", mutrate_populations="TC",
-                         remove_multi_features=TRUE, pold_from_nolabel=FALSE,
-                         strategy="standard", EBayes=TRUE)
+source("workflow/multistart.R")
+audit <- fit_libraries(cb)
+write_table(audit, "multistart_qc")
+obj <- estimate_corrected(EZbakRData(cb, as.data.frame(meta)), audit)
 write_table(as.data.table(obj$mutation_rates[[1]])[, !"params", with=FALSE],"mutation_rates")
 write_table(EZget(obj,type="fractions"),"fractions")
 obj <- EstimateKinetics(obj, strategy="standard")
 k <- as.data.table(EZget(obj,type="kinetics"))
 write_table(k,"kinetics")
+
+# Match the existing stability model's per-library eligibility criteria.
+support <- k[, .(genes=.N, supported=sum(n >= cfg$min_reads & is.finite(log_kdeg) &
+               is.finite(se_log_kdeg) & se_log_kdeg>0 & is.finite(ci_upper_thalf) &
+               ci_lower_thalf>0, na.rm=TRUE)), by=.(sample,XF)]
+by_day <- merge(support,meta[,.(sample,day)],by="sample")[,
+          .(replicates=sum(supported>0)), by=.(XF,day)]
+eligible <- by_day[,.(ok=.N==5 && all(replicates>=2)),by=XF]
+write_table(support[,.(genes=sum(genes),supported=sum(supported),
+                        eligible_all_days=sum(eligible$ok)),by=sample],"kinetic_support")
