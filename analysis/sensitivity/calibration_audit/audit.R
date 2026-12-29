@@ -305,6 +305,10 @@ if (fixture) {
     data.table(sample=samples[i], XF=gene, nT, TC, n=1L)
   }))
   cb <- rbind(cb, cb[1, .(sample, XF="gene+other", nT, TC, n=100L)])
+  # Optional isolated input for the independent installed-package fixture.
+  if (length(args)==4L && args[4]=="export-fixture") {
+    fwrite(cb,file.path(out,"fixture.csv.gz"))
+  }
 } else {
   # Check gzip's exit status before accepting any rows from a truncated stream.
   raw <- file.path(out,"cb.csv")

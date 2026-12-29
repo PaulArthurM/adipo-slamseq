@@ -1,0 +1,7 @@
+--- a/R/Fractions.R
++++ b/R/Fractions.R
+@@ -2570,3 +2570,4 @@
+     fit <- stats::optim(par = init, fn = fn_3d,
+                         hessian = TRUE,
++                        control = list(factr = 1e4),
+                         method = "L-BFGS-B", lower = lower_bound, upper = upper_bound)
