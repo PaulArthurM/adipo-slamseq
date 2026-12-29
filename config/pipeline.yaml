@@ -14,6 +14,7 @@ analysis:
   min_fold: 1.5
   fdr: 0.05
 upstream:
+  max_merge_mem: "32G"
   PE: false
   strandedness: forward
   aligner: star
@@ -24,7 +25,7 @@ upstream:
   call_snps_without_ctl: true
   mut_tracks: TC
   minqual: 62
-  min_end_distance: 0
+  min_end_distance: 10
   features: {genes: true, exons: true, threeputr: true}
   call_threeputrs: false
   run_rsem: false

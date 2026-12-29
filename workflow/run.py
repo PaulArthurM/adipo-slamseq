@@ -9,13 +9,14 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import time
 
 import yaml
 
 WORK = Path("work")
 UP = WORK / "upstream"
 CONFIG = yaml.safe_load(Path("config/pipeline.yaml").read_text())
-CAP = 600_000_000_000
+CAP = 480_000_000_000
 SUFFIXES = (".fq", ".fq.gz", ".fastq", ".fastq.gz")
 
 
@@ -81,11 +82,36 @@ def fetch(url, path, expected):
     algorithm = "md5" if len(expected) == 32 else "sha256"
     if path.exists() and digest(path, algorithm) == expected:
         return
+    # Retain the old partial filename so interrupted first runs can resume.
     tmp = path.with_suffix(".partial")
-    run("curl", "-fLsS", "--retry", "4", "-o", tmp, url)
-    if digest(tmp, algorithm) != expected:
-        raise ValueError(f"Checksum mismatch for {url}")
-    tmp.replace(path)
+    if tmp.exists() and digest(tmp, algorithm) == expected:
+        print(f"Recovered verified {path.name}", flush=True)
+        tmp.replace(path)
+        return
+
+    for attempt in range(1, 6):
+        offset = tmp.stat().st_size if tmp.exists() else 0
+        print(f"{path.name}: attempt {attempt}/5, starting at byte {offset}", flush=True)
+        cmd = ["curl", "-fLsS", "--connect-timeout", "30", "--speed-limit", "1",
+               "--speed-time", "120"]
+        if offset:
+            cmd.extend(["--continue-at", "-"])
+        result = subprocess.run([*cmd, "-o", tmp, url])
+        # A peer can close TLS without close_notify after all bytes arrived.
+        if tmp.exists() and digest(tmp, algorithm) == expected:
+            tmp.replace(path)
+            print(f"Verified {path.name}", flush=True)
+            return
+        code = result.returncode
+        if code in (0, 33, 36):
+            # Incorrect complete payload or server without range support.
+            tmp.unlink(missing_ok=True)
+        elif code not in (5, 6, 7, 16, 18, 22, 28, 35, 52, 55, 56, 92):
+            result.check_returncode()
+        if attempt < 5:
+            time.sleep(2 ** attempt)
+    raise RuntimeError(f"Could not verify {url} after 5 attempts (curl {code}). "
+                       f"Expected {algorithm} {expected}. Retry with pixi run download.")
 
 
 def write_changed(path, content):
@@ -214,15 +240,15 @@ def main(action):
     prepare(paths)
     if action == "download":
         return
-    common = ["snakemake", "--cores", str(CONFIG["cores"]), "--rerun-incomplete",
+    common = ["snakemake", "--cores", str(CONFIG["cores"]), "--rerun-incomplete", "--latency-wait", "120",
               "--default-resources", "mem_mb=24000"]
     run(*common, "--use-conda", "--conda-frontend", "conda",
-        "--set-threads", "align=16", "--resources", "mem_mb=540000",
+        "--set-threads", "align=16", "merge_features_and_muts=8", "--resources", "mem_mb=440000",
         f"alignment_slots={CONFIG['alignments']}", "--set-resources",
-        "align:alignment_slots=1", "align:mem_mb=96000", "index:mem_mb=120000",
+        "align:alignment_slots=1", "align:mem_mb=96000", "index:mem_mb=120000", "merge_features_and_muts:mem_mb=64000",
         "--", "all", cwd=UP)
     if action == "all":
-        run(*common, "--resources", "mem_mb=540000", "--", "all")
+        run(*common, "--resources", "mem_mb=440000", "--", "all")
 
 
 if __name__ == "__main__":
