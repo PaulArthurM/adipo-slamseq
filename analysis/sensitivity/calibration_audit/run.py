@@ -19,10 +19,15 @@ REVISION = "9323b0a7fd82c02e030a464ae4b8997b97ac2531"
 SHA256 = "60c3f713d28fe8ce7f241c57f0c518abde12fe7482035fb5490acbc81b8a0a75"
 
 
-def verified_source(content):
+def verified_source(content, full=False):
     if hashlib.sha256(content).hexdigest() != SHA256:
         raise ValueError("Unexpected EZbakR archive checksum")
     with tarfile.open(fileobj=io.BytesIO(content)) as tar:
+        if full:
+            # Synthetic downstream tests can execute the verified R source in
+            # memory even on a host without the installed pinned package.
+            return "\n".join(tar.extractfile(m).read().decode() for m in tar
+                             if "/R/" in m.name and m.name.endswith(".R"))
         source = tar.extractfile(f"EZbakR-{REVISION}/R/Fractions.R").read().decode()
         helpers = tar.extractfile(f"EZbakR-{REVISION}/R/Helpers.R").read().decode()
     functions = []
@@ -57,14 +62,17 @@ def enforce_limit():
         sys.exit("Cannot verify the audit memory ceiling")
     os.environ["CALIBRATION_SCOPED"] = "1"
     os.execvp("systemd-run", ["systemd-run", "--user", "--scope", "-p", f"MemoryMax={cap}",
-                              sys.executable, str(HERE / "run.py")])
+                              sys.executable, str(HERE / "run.py"), *sys.argv[1:]])
 
 
 def main():
     os.chdir(ROOT)
-    fixture = sys.argv[1:] == ["--test"]
-    if not fixture and sys.argv[1:]:
-        sys.exit("Usage: run.py [--test]")
+    args = sys.argv[1:]
+    fixture = "--test" in args
+    modes = [arg[2:] for arg in args if arg in ("--factorial", "--downstream")]
+    if len(modes) > 1 or len(args) != len(modes) + int(fixture):
+        sys.exit("Usage: run.py [--test] [--factorial | --downstream]")
+    mode = modes[0] if modes else "audit"
     config = yaml.safe_load(Path("config/pipeline.yaml").read_text())
     if config["EZbakR"] != REVISION or config["upstream"]["min_end_distance"] != 10:
         sys.exit("Unexpected EZbakR revision or masking configuration")
@@ -80,6 +88,18 @@ def main():
                      "work/upstream/results/cB/cB.csv.gz"):
             if not Path(path).is_file():
                 sys.exit(f"Missing audit input: {path}")
+        if mode != "audit":
+            revision = (OUTPUT / "revision.txt").read_text().splitlines()
+            workflow_hash = hashlib.sha256(Path("workflow/multistart.R").read_bytes()).hexdigest()
+            if revision != [f"EZbakR {REVISION}", f"Archive SHA-256 {SHA256}",
+                            f"Workflow SHA-256 {workflow_hash}"]:
+                sys.exit("Previous audit provenance differs from the current calibration")
+            if not (OUTPUT / "attempts.tsv").is_file():
+                sys.exit("Missing previous calibration audit attempts.tsv")
+        if mode == "downstream":
+            for path in (OUTPUT / "factorial.tsv", Path("results/fractions.tsv"), Path("results/kinetics.tsv")):
+                if not path.is_file():
+                    sys.exit(f"Missing downstream input: {path}")
         staged = yaml.safe_load(Path("work/upstream/config/config.yaml").read_text())
         if staged["min_end_distance"] != 10:
             sys.exit("Expected the staged 10-base mask")
@@ -87,19 +107,20 @@ def main():
         if Path("work/R/.EZbakR").read_text() != stamp:
             sys.exit("EZbakR installation stamp does not match the archive and lock")
     content = sys.stdin.buffer.read() if fixture and not archive.exists() else archive.read_bytes()
-    source = verified_source(content)
+    source = verified_source(content, full=fixture and mode == "downstream")
     for name in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS", "R_DATATABLE_NUM_THREADS"):
         os.environ[name] = "1"
     OUTPUT.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=OUTPUT) as scratch:
         os.environ["TMPDIR"] = str(Path(scratch).resolve())
         subprocess.run(["Rscript", "--vanilla", str(HERE / "audit.R"), scratch,
-                        "test" if fixture else "study"], input=source, text=True, check=True)
+                        "test" if fixture else "study", mode], input=source, text=True, check=True)
         if not fixture:
-            (Path(scratch) / "revision.txt").write_text(
-                f"EZbakR {REVISION}\nArchive SHA-256 {SHA256}\n"
-                f"Workflow SHA-256 {hashlib.sha256(Path('workflow/multistart.R').read_bytes()).hexdigest()}\n"
-            )
+            if mode == "audit":
+                (Path(scratch) / "revision.txt").write_text(
+                    f"EZbakR {REVISION}\nArchive SHA-256 {SHA256}\n"
+                    f"Workflow SHA-256 {hashlib.sha256(Path('workflow/multistart.R').read_bytes()).hexdigest()}\n"
+                )
             for path in Path(scratch).iterdir():
                 if path.is_file():
                     path.replace(OUTPUT / path.name)

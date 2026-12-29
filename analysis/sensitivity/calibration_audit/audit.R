@@ -3,10 +3,20 @@ setDTthreads(1)
 args <- commandArgs(TRUE)
 out <- args[1]
 fixture <- args[2] == "test"
+mode <- args[3]
+audit_dir <- "analysis/sensitivity/calibration_audit"
+previous_dir <- "results/qc/calibration_audit"
 source("workflow/multistart.R")
 
 # The launcher verifies the archive before supplying these four definitions.
 verified <- new.env(parent=baseenv())
+if (fixture && mode=="downstream") {
+  for (pkg in c("dplyr","magrittr","rlang","purrr","tidyr","ggplot2")) {
+    suppressPackageStartupMessages(library(pkg,character.only=TRUE))
+  }
+  verified <- new.env(parent=globalenv())
+  verified$.datatable.aware <- TRUE
+}
 invisible(eval(parse(file="stdin"), verified))
 package <- verified
 if (!fixture) {
@@ -48,13 +58,16 @@ capture_joint <- function(fitter) {
 }
 joint <- capture_joint(native)
 
-aggregate_reads <- function(cb, samples) {
+gene_counts <- function(cb, samples) {
   stopifnot(setequal(cb$sample, samples), !anyNA(cb[, .(TC, nT, n)]),
             all(cb$TC >= 0 & cb$TC <= cb$nT & cb$n > 0),
             all(cb$TC %% 1 == 0 & cb$nT %% 1 == 0 & cb$n %% 1 == 0))
   # Same two aggregation levels as genes.R and multistart.R.
-  genes <- cb[!is.na(XF) & !XF %in% c("", "NA", "__no_feature") & !grepl("+", XF, fixed=TRUE),
-              .(n=sum(n)), by=.(sample, XF, TC, nT)]
+  cb[!is.na(XF) & !XF %in% c("", "NA", "__no_feature") & !grepl("+", XF, fixed=TRUE),
+     .(n=sum(n)), by=.(sample, XF, TC, nT)]
+}
+
+aggregate_reads <- function(genes, samples) {
   dist <- genes[, .(n=sum(as.numeric(n))), by=.(sample, nT, TC)]
   stopifnot(setequal(dist$sample, samples), all(dist[, sum(n*TC), by=sample]$V1 > 0))
   setorder(dist, sample, nT, TC)
@@ -277,14 +290,19 @@ plot_audit <- function(summary, comparisons, objectives) {
   show_series(summary,"near_pnew_span","experiment","Solutions within 0.01 of best","Range of pnew")
 }
 
-samples <- fread("config/samples.tsv")$sample
+meta <- fread("config/samples.tsv",select=c("sample","day","replicate","tl"))
+samples <- meta$sample
 stopifnot(length(samples)==15L, !anyDuplicated(samples))
+stopifnot(all(meta$tl==.75))
+meta[,day := factor(paste0("d",pmax(day,0)),levels=c("d0","d1","d3","d5","d7"))]
+meta[,replicate := factor(replicate)]
 if (fixture) {
   set.seed(42)
   cb <- rbindlist(lapply(seq_along(samples), function(i) {
     nT <- sample(8:20, 2000, replace=TRUE)
     TC <- rbinom(length(nT), nT, ifelse(runif(length(nT)) < i/30, .055, .0015))
-    data.table(sample=samples[i], XF="gene", nT, TC, n=1L)
+    gene <- if (mode=="downstream") sprintf("G%03d",rep(1:40,each=50)) else "gene"
+    data.table(sample=samples[i], XF=gene, nT, TC, n=1L)
   }))
   cb <- rbind(cb, cb[1, .(sample, XF="gene+other", nT, TC, n=100L)])
 } else {
@@ -295,15 +313,28 @@ if (fixture) {
   cb <- fread(raw,select=c("sample","XF","TC","nT","n"))
   unlink(raw)
 }
-libraries <- aggregate_reads(cb, samples)
+genes <- gene_counts(cb,samples)
 rm(cb)
 invisible(gc())
+libraries <- aggregate_reads(genes, samples)
+if (mode!="downstream") rm(genes)
+invisible(gc())
 prepared <- lapply(libraries, prepare_library)
-results <- lapply(prepared, audit_library)
-combine <- function(field) rbindlist(lapply(results, `[[`, field))
-attempts <- combine("attempts")
-objectives <- combine("objectives")
-gates <- combine("gate")
+if (mode=="audit" || fixture) {
+  results <- lapply(prepared, audit_library)
+  combine <- function(field) rbindlist(lapply(results, `[[`, field))
+  attempts <- combine("attempts")
+  objectives <- combine("objectives")
+  gates <- combine("gate")
+  if (fixture && mode!="audit") {
+    # Exercise the same serialized prior-attempt format as the server.
+    history <- file.path(out,"attempts.tsv")
+    fwrite(attempts,history,sep="\t",na="NA")
+    attempts <- fread(history)
+  }
+} else {
+  attempts <- fread(file.path(previous_dir,"attempts.tsv"))
+}
 if (fixture) {
   saved <- attempts[experiment=="E" & selected==TRUE,
                     .(sample,saved_pold=pold,saved_pnew=pnew,saved_weight=high_weight)]
@@ -317,18 +348,24 @@ if (fixture) {
   saved <- saved[, .(sample,saved_pold=pold,saved_pnew=pnew,saved_weight=high_weight,
                      saved_ge3=observed_ge3,saved_ge4=observed_ge4,
                      saved_expected_ge3=expected_ge3,saved_expected_ge4=expected_ge4)]
-  observed <- attempts[experiment=="A"][match(saved$sample,sample)]
-  stopifnot(all(observed$observed_ge3==saved$saved_ge3), all(observed$observed_ge4==saved$saved_ge4))
+  observed <- rbindlist(lapply(libraries, function(d) {
+    data.table(sample=d$sample[1], ge3=sum(d$n[d$TC>=3]), ge4=sum(d$n[d$TC>=4]))
+  }))[match(saved$sample,sample)]
+  stopifnot(all(observed$ge3==saved$saved_ge3), all(observed$ge4==saved$saved_ge4))
 }
-summary <- summarize(attempts,gates,saved)
-comparisons <- contrasts(summary,attempts)
-discrepancies <- objectives[, .(points=.N, nonfinite=sum(!is.finite(tcmml_delta) | !is.finite(custom_delta)),
-                                max_tcmml_delta=max(abs(tcmml_delta)),
-                                max_custom_delta=max(abs(custom_delta))), by=.(sample,point)]
-for (name in c("attempts","objectives","summary","comparisons","discrepancies")) {
-  fwrite(get(name),file.path(out,paste0(name,".tsv")),sep="\t",na="NA")
-}
-plot_audit(summary, comparisons, objectives)
-if (fixture) {
-  source("analysis/sensitivity/calibration_audit/test.R")
+if (mode!="audit") {
+  source(file.path(audit_dir,"factorial.R"))
+  if (mode=="downstream") source(file.path(audit_dir,"downstream.R"))
+  if (fixture) source(file.path(audit_dir,"test_extension.R"))
+} else {
+  summary <- summarize(attempts,gates,saved)
+  comparisons <- contrasts(summary,attempts)
+  discrepancies <- objectives[, .(points=.N, nonfinite=sum(!is.finite(tcmml_delta) | !is.finite(custom_delta)),
+                                  max_tcmml_delta=max(abs(tcmml_delta)),
+                                  max_custom_delta=max(abs(custom_delta))), by=.(sample,point)]
+  for (name in c("attempts","objectives","summary","comparisons","discrepancies")) {
+    fwrite(get(name),file.path(out,paste0(name,".tsv")),sep="\t",na="NA")
+  }
+  plot_audit(summary, comparisons, objectives)
+  if (fixture) source(file.path(audit_dir,"test.R"))
 }

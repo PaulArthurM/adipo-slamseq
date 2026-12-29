@@ -114,3 +114,93 @@ supports retaining multiple starts under tight controls. A small score
 gap with distinct rates warrants further investigation. Agreement of
 objectives supports simplifying the likelihood but cannot establish
 that a single start is adequate. No biological benchmarks enter selection.
+
+## Factorial extension and downstream validation
+
+Use the existing successful audit in the same checkout. Run sequentially
+from the repository root with a Pixi version supporting the current lock.
+
+```bash
+pixi install --locked
+pixi run calibration-audit --factorial
+pixi run calibration-audit --downstream
+```
+
+The two commands preserve the original audit files. Both check the
+previous revision, archive and calibration hashes. Each reads the masked
+cB once and uses the same resource controls as the original audit. The
+factorial run requires the original `attempts.tsv` and `revision.txt`.
+The downstream run additionally requires `factorial.tsv` and the saved raw
+`results/fractions.tsv` and `results/kinetics.tsv`. No preprocessing,
+alignment, model fitting for stability contrasts or plotting is scheduled.
+
+To test both extensions without sequencing data, use the archive in
+`work/EZbakR.tar.gz` and run
+
+```bash
+pixi run calibration-audit --test --factorial
+pixi run calibration-audit --test --downstream
+```
+
+The downstream fixture loads the verified source in memory and uses the
+installed R dependencies. Both fixtures generate their own prior attempts
+in scratch space. Neither publishes estimates.
+
+### Interpreting the factorial
+
+The digits in `Fxyz` indicate whether each of `factr`, `ndeps` and
+`maxit` uses its tight value (1) or default (0). The three single-control
+tests are F100, F010 and F001. F000 repeats A and F111 repeats B.
+All eight fits use the native start, exact joint closure, original priors
+and bounds, binomial calibration and Hessian. The audit checks F000 against
+the unmodified native fit and both endpoints against the earlier A and B
+parameters, optimizer counts and scores.
+
+For each library, the reference is the highest pinned log posterior after
+rescoring every converged finite solution from the previous audit. Stored
+scores must agree within 0.0001. The reference stays fixed even if a new
+fit improves it. Negative `delta_logposterior` means a worse fit. The
+original multistart calibration remains an independent comparison in the
+`delta_saved_*` columns. The `delta_B_*` columns compare directly to F111.
+
+Retrieve `factorial_summary.tsv` and `factorial.tsv`. The first reports
+coverage, worst signed gap, maximum absolute rate, weight and tail
+differences, boundary hits and evaluation counts for each setting. The
+second contains all 120 fits, including convergence messages, actual and
+expected counts for ≥3 and ≥4 conversions and the prior winning arm.
+
+The audit reports two numerical screens. `within_001` uses the existing
+0.01 agreement window. `within_1e5` uses the existing 0.00001 loss
+tolerance. Both require convergence and an identifiable high-rate weight.
+`as_good_as_B` means the score is at most 0.00001 below B. The printed
+minimum is the fewest changes satisfying the stricter screen and the B
+comparison in all 15 libraries. These are objective checks. Inspect
+rate, weight and tail differences before judging calibration equivalence.
+No parameter is selected using biological outcomes.
+
+### Interpreting the downstream comparison
+
+The two branches use the same gene-level masked counts, 0.75 h pulse,
+production rate provider, native empirical Bayes fraction estimation
+and standard steady-state kinetics. Only the supplied rates differ.
+The production branch uses the saved multistart rates. B uses F111.
+Each branch computes raw estimates and applies dropout normalization
+once to the original fraction object. The audit verifies the single-pass
+fraction transformation and the sample-specific dropout metadata.
+The reconstructed raw production tables must match the saved exports
+by sample and XF, including read support, missingness, zeros and infinite
+values, with numeric agreement at R `all.equal` tolerance 1e-6.
+
+Retrieve `downstream_summary.tsv`, `downstream_dropout.tsv`,
+`parity_fractions.tsv` and `parity_kinetics.tsv` first. The four
+`downstream_{raw,adjusted}_{fractions,kinetics}.tsv.gz` files contain
+gene-level values and signed B minus production differences for every
+numeric output. These include the fraction, its logit SE and interval,
+apparent degradation in inverse hours, half-life in hours, log-rate SE
+and both kinetic intervals. The summary reports median, 95th percentile
+and maximum absolute differences among finite pairs, maximum relative
+difference excluding zero reference values and the largest absolute
+change's sample and gene. Missing and infinite values remain explicit,
+with their transitions counted separately. A zero lower rate bound can
+correspond to an infinite upper half-life bound. Adjusted read support
+can differ because dropout normalization also changes `n`.
