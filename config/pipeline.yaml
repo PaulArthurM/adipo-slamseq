@@ -2,6 +2,7 @@ cores: 96
 alignments: 4
 fastq2EZbakR: 3e5dea7aa76641c7dfa62243b70981d93330c836
 EZbakR: 9323b0a7fd82c02e030a464ae4b8997b97ac2531
+EZbakR_factr: 1e4
 reference_url: https://ftp.ebi.ac.uk/pub/databases/gencode/Gencode_mouse/release_M25
 references:
   GRCm38.primary_assembly.genome.fa: 3bc591be24b77f710b6ba5d41022fc5a

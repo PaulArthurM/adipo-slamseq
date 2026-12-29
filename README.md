@@ -18,11 +18,29 @@ pixi run all
 - Use one invocation at a time. For interrupted runs, run the same command again. Start with a fresh working directory if changing the reference, library contents, upstream code or study design. Snakemake can reuse an existing index, and symlinked source timestamps can predate outputs.
 - Keep at least several hundred GB free for reads, BAMs, indices, tracks and intermediate files. Monitor available disk during the first run. Never commit work, results, inputs or local configuration.
 
+## Update an existing masked run
+
+From the project root, keep the staged masked cB, approved configuration,
+verified EZbakR archive, R data dependencies and existing APA tables in place.
+
+```bash
+pixi run downstream --dry-run
+pixi run downstream
+pixi run Rscript tests/verify_native.R results/qc/patched_ezbakr/failed-0ajiw6bc/
+```
+
+The dry run should schedule only the native package build, genes, models
+and report as needed. The launcher saves the previous analysis files under
+`backup/before-native-*` on the first migration. It never invokes upstream
+processing or APA. The final command is an optional study-specific check
+against reviewed **native** exports, separate from production. For a fresh
+study use `pixi run all`.
+
 ## Resource safety
 
-The launcher requires an effective cgroup v2 memory limit of at most **600,000,000,000 bytes** across the workload. Otherwise it requests a user systemd scope and verifies the limit again before staging data. It stops if enforcement is unavailable. This covers the analysis process tree, not unrelated processes on the host. On a headless server without a user manager ask the administrator for a delegated cgroup with this limit. Do not run the underlying Snakefiles directly for production.
+The launcher requires an effective cgroup v2 memory limit of at most **480 GB or half of physical RAM, whichever is smaller** across the workload. Otherwise it requests a user systemd scope and verifies the limit again before staging data. It stops if enforcement is unavailable. This covers the analysis process tree, not unrelated processes on the host. On a headless server without a user manager ask the administrator for a delegated cgroup with this limit. Do not run the underlying Snakefiles directly for production.
 
-Defaults are 96 threads across jobs, four simultaneous STAR tasks with 16 threads each and a 540,000 MB Snakemake scheduling budget. The scheduler's per-job figures are estimates. Reduce concurrency in config/pipeline.yaml if required. No cluster scheduler is used.
+Defaults are 96 threads across jobs, four simultaneous STAR tasks with 16 threads each and a 440,000 MB Snakemake scheduling budget. The launcher lowers the aggregate budget for smaller hosts. Per-job figures are estimates. Reduce concurrency in config/pipeline.yaml if required. No cluster scheduler is used.
 
 ## Samples and provenance
 
@@ -36,9 +54,9 @@ Pixi locks Snakemake, Conda and the downstream analysis environment. The launche
 
 ## Analysis and interpretation
 
-1. [fastq2EZbakR](https://github.com/isaacvock/fastq2EZbakR/tree/3e5dea7aa76641c7dfa62243b70981d93330c836) runs fastp, STAR, feature assignment, T>C counting and pooled anomaly masking without unlabeled controls. QuantSeq FWD SE50, no UMI, base quality Q30 (minqual 62), zero mutation end exclusion. Inspect MultiQC, mapping, poly(A) carryover, positional artifacts and tracks under work/upstream/results before interpreting effects.
-2. For unique exonic gene assignments (XF), [EZbakR](https://isaacvock.github.io/EZbakR/) estimates background and induced rates, fraction new and standard kinetics. Inspect diagnostics.tsv, fractions.tsv and kinetics.tsv. Weak separation and boundary estimates require caution. Standard kinetics assumes approximate steady state **during each pulse**. Acute transcriptional changes and dilution by cell division can mimic altered stability. There is no pulse-start abundance reference for independent non-steady-state estimation.
-3. DESeq2 fits total exonic counts with replicate and categorical day. limma fits log2 apparent degradation rates with the same design. It uses inverse variance weights combining squared EZbakR log2-scale SEs and a nonnegative gene-specific residual variance estimate after subtracting mean measurement variance. This is an approximate downstream model. Genes require at least two usable estimates per stage, 30 reads per estimate, finite positive SE and bounded half-life intervals. Check stability_support.tsv for selection bias. The primary contrast is day 7 vs baseline, with days 1, 3 and 5 secondary. BH adjustment is separate per contrast. Overall tests use a DESeq2 LRT and limma moderated F test. Negative log2 rate changes imply apparent stabilization. Calls require FDR <0.05 and ≥1.5-fold change.
+1. [fastq2EZbakR](https://github.com/isaacvock/fastq2EZbakR/tree/3e5dea7aa76641c7dfa62243b70981d93330c836) runs fastp, STAR, feature assignment, T>C counting and pooled anomaly masking without unlabeled controls. QuantSeq FWD SE50, no UMI, base quality Q30 (minqual 62), a 10-base exclusion at both read ends for mutation counting. Inspect MultiQC, mapping, poly(A) carryover, positional artifacts and tracks under work/upstream/results before interpreting effects.
+2. For unique exonic gene assignments (XF), [EZbakR](https://github.com/isaacvock/EZbakR/tree/9323b0a7fd82c02e030a464ae4b8997b97ac2531) estimates TC mutation rates and empirical Bayes fractions with the standard strategy and Poisson fraction model. The verified [one-line patch](workflow/ezbakr-factr.diff) tightens the joint rate optimizer's convergence tolerance to `factr=1e4` because default stopping missed higher-posterior solutions. Independent native fits reproduced the exported estimates. Biological concordance with the calibration audit was accepted despite numerical differences. Inspect `provenance.tsv`, `mutation_rates.tsv`, `library_qc.tsv` and `calibration_qc.tsv` for software identity, separation, boundaries and mutation-count tails.
+3. `fractions.tsv` and `kinetics.tsv` are raw. Their `_adjusted.tsv` counterparts use one dropout correction recorded in `dropout.tsv`. Both retain original read support as `n_raw`. Apparent degradation assumes local steady state during the 0.75 h pulse. Labeling efficiency, changing transcription and normalization limit global interpretations. DESeq2 models total counts with replicate and categorical day. limma uses raw kinetics for weighted within-series differences versus day −2, requiring two usable pairs. The separate five-day omnibus model requires two usable estimates per stage. Inspect `kinetic_support.tsv`, `stability_support.tsv` and `reference_shifts.tsv`. Calls require BH FDR <0.05 and ≥1.5-fold change.
 4. Native annotation mode uses fastq2EZbakR's own 3UTR records and threepUTR assignments. With standard M25 exon records this represents terminal exons. Identical gene/strand/coordinate assignments collapse. Unresolved overlaps are excluded. This limits tandem APA resolution and favors distinguishable terminal exons. No custom cleavage sites are called. Require 10 reads in at least three libraries and two distinct termini per gene. DEXSeq compares sample + exon + replicate:exon + day:exon against the model without day:exon. Feature BH values are omnibus. Paired mean differences relative to baseline are descriptive, restricted to supported features in the denominator. Candidates require two pairs, absolute change ≥0.10 and usage ≥0.05 in at least one sample. Inspect apa_qc.tsv, apa_features.tsv and terminal_counts.tsv before describing putative APA. Alternative splicing or internal priming may explain a signal.
 5. Open results/report.html alongside overview.svg. `integrated.tsv` is a gene × comparison × terminal-feature table. Missing values indicate untested endpoints. Gene statistics repeat across features. Use the individual tables for gene counts. The overlap does not establish causation.
 

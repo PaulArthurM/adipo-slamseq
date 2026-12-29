@@ -12,6 +12,7 @@ mkdir -p work/upstream/{annotations,results/cB}
 mv example.csv.gz work/upstream/results/cB/cB.csv.gz
 mv test.gtf work/upstream/annotations/annotated_threepUTR_annotation.gtf
 snakemake --cores 8 all
+Rscript tests/verify_native.R
 Rscript - <<'RS'
 library(data.table)
 s <- fread("results/stability.tsv")[day=="d7"]

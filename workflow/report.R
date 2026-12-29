@@ -14,7 +14,7 @@ joint <- merge(ab,st,by=c("XF","day"),all=TRUE)
 joint[, abundance_flag := abundance_FDR<cfg$fdr & abs(abundance_log2FC)>=log2(cfg$min_fold)]
 combined <- merge(joint,apa,by=c("XF","day"),all=TRUE,allow.cartesian=TRUE)
 write_table(combined,"integrated")
-capture.output(sessionInfo(),sapply(c("EZbakR","DEXSeq","DESeq2","limma"),
+capture.output(sessionInfo(),read("provenance"),sapply(c("DEXSeq","DESeq2","limma"),
               function(x) as.character(packageVersion(x))),file="results/session.txt")
 summary <- rbindlist(lapply(days,function(d){
   x <- joint[day==d]

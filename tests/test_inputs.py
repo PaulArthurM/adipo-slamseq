@@ -1,11 +1,30 @@
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
-from workflow.run import locate, manifest
+from workflow.run import locate, manifest, main
 
 
 class Study(unittest.TestCase):
+    def test_downstream_dry_run_excludes_upstream_and_apa(self):
+        with patch("workflow.run.bounded",return_value=True), \
+                patch("workflow.run.Path.read_text",return_value="MemTotal: 1000000000 kB"), \
+                patch("workflow.run.run") as launch, patch("workflow.run.backup_results") as backup, \
+                patch("workflow.run.check_downstream_inputs") as check, \
+                patch("workflow.run.stage") as stage, patch("workflow.run.prepare") as prepare:
+            main("downstream", dry_run=True)
+        backup.assert_not_called()
+        check.assert_called_once()
+        stage.assert_not_called()
+        prepare.assert_not_called()
+        launch.assert_called_once()
+        command = launch.call_args.args
+        self.assertIn("--dry-run",command)
+        self.assertIn("mem_mb=440000",command)
+        self.assertEqual(command[command.index("--allowed-rules")+1:],
+                         ("native_build","genes","models","report","--","report"))
+
     def test_manifest(self):
         rows = manifest()
         self.assertEqual(len(rows), 15)

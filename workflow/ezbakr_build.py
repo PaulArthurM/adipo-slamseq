@@ -3,6 +3,7 @@ import hashlib
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tarfile
 import tempfile
 
@@ -40,7 +41,8 @@ def apply_optimizer_patch(root):
 
 def install(archive, library):
     """Return the verified source path and install only into a fresh library."""
-    if yaml.safe_load(Path("config/pipeline.yaml").read_text())["EZbakR"] != REVISION:
+    config = yaml.safe_load(Path("config/pipeline.yaml").read_text())
+    if config["EZbakR"] != REVISION or float(config["EZbakR_factr"]) != 1e4:
         raise ValueError("Optimizer patch is specific to the pinned EZbakR revision")
     verify(archive, ARCHIVE)
     verify(PATCH_FILE, PATCH)
@@ -56,9 +58,13 @@ def install(archive, library):
         # for a read-only comparison with the installed function at load time.
         checked = library / "Fractions.R"
         checked.write_bytes(source.read_bytes())
-    stamp = dict(revision=REVISION, archive_sha256=ARCHIVE, original_sha256=ORIGINAL,
+    stamp = dict(revision=REVISION, factr="1e4", archive_sha256=ARCHIVE, original_sha256=ORIGINAL,
                  patch_sha256=PATCH, patched_sha256=PATCHED,
                  lock_sha256=hashlib.sha256(Path("pixi.lock").read_bytes()).hexdigest())
     (library / "build.tsv").write_text("field\tvalue\n" + "".join(
         f"{name}\t{value}\n" for name, value in stamp.items()))
     return checked
+
+
+if __name__ == "__main__":
+    install(Path(sys.argv[1]), Path(sys.argv[2]))

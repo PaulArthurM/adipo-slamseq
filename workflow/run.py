@@ -9,9 +9,15 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import tempfile
 import time
 
 import yaml
+
+if __package__:
+    from .ezbakr_build import ARCHIVE
+else:
+    from ezbakr_build import ARCHIVE
 
 WORK = Path("work")
 UP = WORK / "upstream"
@@ -24,7 +30,7 @@ def run(*args, **kwargs):
     subprocess.run(args, check=True, **kwargs)
 
 
-def bounded():
+def bounded(cap=CAP):
     """Check effective cgroup v2 memory limits, including parent slices."""
     for line in Path("/proc/self/cgroup").read_text().splitlines():
         if line.startswith("0::"):
@@ -34,7 +40,7 @@ def bounded():
                 limit = here / "memory.max"
                 if limit.exists():
                     value = limit.read_text().strip()
-                    if value.isdigit() and int(value) <= CAP:
+                    if value.isdigit() and int(value) <= cap:
                         return True
                 here = here.parent
     return False
@@ -174,7 +180,7 @@ def references():
 def software():
     hashes = {
         "fastq2EZbakR": "f1aacf8280762dae5a37a466cded0bb96bd88b12627c0854a8f0108ac5194b5d",
-        "EZbakR": "60c3f713d28fe8ce7f241c57f0c518abde12fe7482035fb5490acbc81b8a0a75",
+        "EZbakR": ARCHIVE,
     }
     for name, sha in hashes.items():
         archive = WORK / (name + ".tar.gz")
@@ -195,13 +201,12 @@ def software():
     fetch("https://bioconductor.org/packages/3.20/data/annotation/src/contrib/"
           "GenomeInfoDbData_1.2.13.tar.gz", WORK / "info.tar.gz",
           "8798e58b89d84d9fa6a85f2191704668")
-    for filename in ("info", "EZbakR"):
-        stamp = lib / ("." + filename)
-        archive = WORK / (filename + ".tar.gz")
-        version = digest(archive) + digest(Path("pixi.lock"))
-        if not stamp.exists() or stamp.read_text() != version:
-            run("R", "CMD", "INSTALL", "-l", lib, archive)
-            stamp.write_text(version)
+    stamp = lib / ".info"
+    archive = WORK / "info.tar.gz"
+    version = digest(archive) + digest(Path("pixi.lock"))
+    if not stamp.exists() or stamp.read_text() != version:
+        run("R", "CMD", "INSTALL", "-l", lib, archive)
+        stamp.write_text(version)
     return yaml.safe_load((base / "config/config.yaml").read_text())
 
 
@@ -216,40 +221,81 @@ def prepare(paths):
         f"{key}\t{value}\n" for key, value in CONFIG["analysis"].items()))
 
 
-def main(action):
+def backup_results():
+    results = Path("results")
+    if not (results / "kinetics.tsv").exists() or (results / "provenance.tsv").exists():
+        return
+    Path("backup").mkdir(exist_ok=True)
+    saved = Path(tempfile.mkdtemp(prefix="before-native-",dir="backup"))
+    for path in results.iterdir():
+        if path.is_file():
+            shutil.copy2(path,saved / path.name)
+    print(f"Previous analysis tables saved in {saved}", flush=True)
+
+
+def check_downstream_inputs():
+    staged = yaml.safe_load((UP / "config/config.yaml").read_text())
+    expected = {"min_end_distance": 10, "PE": False, "strandedness": "forward"}
+    if any(staged.get(key) != value or CONFIG["upstream"].get(key) != value
+           for key, value in expected.items()):
+        raise ValueError("Expected a 10-base end mask and forward single-end libraries")
+    if set(staged["samples"]) != {row["sample"] for row in manifest()}:
+        raise ValueError("Staged samples differ from the study manifest")
+    if digest(WORK / "EZbakR.tar.gz") != ARCHIVE:
+        raise ValueError("Unexpected EZbakR archive checksum")
+
+
+def main(action, dry_run=False):
     rows = manifest()
     root = Path(os.environ.get("FASTQ_ROOT", "data/fastq_by_sample")).resolve()
-    if action not in {"check", "download", "preprocess", "all"}:
+    if action not in {"check", "download", "preprocess", "all", "downstream"}:
         sys.exit("Unknown action")
-    if not root.is_dir():
+    if dry_run and action!="downstream":
+        sys.exit("--dry-run is available for downstream only")
+    if action!="downstream" and not root.is_dir():
         sys.exit("Set FASTQ_ROOT to your fastq_by_sample directory")
     if action == "check":
         stage(root, rows, check=True)
         return
-    if not bounded():
+    physical = next(int(line.split()[1])*1024 for line in Path("/proc/meminfo").read_text().splitlines()
+                    if line.startswith("MemTotal:"))
+    cap = min(CAP,physical//2)
+    if not bounded(cap):
         if os.getenv("ADIPO_SCOPED") or not shutil.which("systemd-run"):
-            sys.exit("A cgroup v2 memory.max of 600000000000 bytes or less is required.")
+            sys.exit(f"A cgroup v2 memory.max of {cap} bytes or less is required.")
         os.environ["ADIPO_SCOPED"] = "1"
-        run("systemd-run", "--user", "--scope", "-p", f"MemoryMax={CAP}",
-            sys.executable, __file__, action)
+        run("systemd-run", "--user", "--scope", "-p", f"MemoryMax={cap}",
+            sys.executable, __file__, action, *(["--dry-run"] if dry_run else []))
         return
     os.environ.update(OPENBLAS_NUM_THREADS="1", MKL_NUM_THREADS="1", OMP_NUM_THREADS="1",
                       CONDA_CHANNEL_PRIORITY="strict")
+    budget = str(min(440000,cap*11//12//1000000))
+    common = ["snakemake", "--cores", str(min(96,CONFIG["cores"])), "--rerun-incomplete",
+              "--latency-wait", "120", "--default-resources", "mem_mb=24000"]
+    resources = ["--resources", f"mem_mb={budget}"]
+    if action=="downstream":
+        check_downstream_inputs()
+        if not dry_run:
+            backup_results()
+        run(*common, *resources, *(["--dry-run"] if dry_run else []),
+            "--allowed-rules", "native_build", "genes", "models", "report", "--", "report")
+        return
     paths = stage(root, rows)
     references()
     prepare(paths)
     if action == "download":
         return
-    common = ["snakemake", "--cores", str(CONFIG["cores"]), "--rerun-incomplete", "--latency-wait", "120",
-              "--default-resources", "mem_mb=24000"]
     run(*common, "--use-conda", "--conda-frontend", "conda",
-        "--set-threads", "align=16", "merge_features_and_muts=8", "--resources", "mem_mb=440000",
-        f"alignment_slots={CONFIG['alignments']}", "--set-resources",
+        "--set-threads", "align=16", "merge_features_and_muts=8",
+        *resources, f"alignment_slots={CONFIG['alignments']}", "--set-resources",
         "align:alignment_slots=1", "align:mem_mb=96000", "index:mem_mb=120000", "merge_features_and_muts:mem_mb=64000",
         "--", "all", cwd=UP)
     if action == "all":
-        run(*common, "--resources", "mem_mb=440000", "--", "all")
+        backup_results()
+        run(*common, *resources, "--", "all")
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    if sys.argv[2:] not in ([],["--dry-run"]):
+        sys.exit("Expected an action and optional --dry-run")
+    main(sys.argv[1],sys.argv[2:]==["--dry-run"])
