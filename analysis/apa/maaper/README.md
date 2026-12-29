@@ -26,6 +26,8 @@ The root tasks delegate to the dedicated Linux Pixi lock. It pins R 4.3.3, Genom
 
 The download rule caches the original archive and authors’ mouse PolyA_DB RDS in work/maaper/references. SHA-256 values are pinned in config.yaml. The dedicated R library is work/maaper/library. BAMs, indexes and audit JSONs go to work/maaper/bam. Staged outputs are published by rename after validation. Inspect logs/maaper after a failure, including training.log for native messages.
 
+The launcher resolves the repository root before importing the production helpers, including when Pixi starts it in the MAAPER directory. A systemd scope reuses the active Python interpreter and inherited Pixi environment. Before testing, checking, fitting or summarizing, R loads GenomeInfoDbData and GenomeInfoDb. If the data package is absent, the launcher verifies and installs the locked 1.2.11 source into the pilot library and retries the load. Pixi post-link scripts stay disabled.
+
 The fit depends on the pinned package, reference, GTF, BAMs, indexes, native settings and seed 42. The summary depends on the fit, FASTA, BAMs, reporting settings and analysis code. Plot edits only affect Figure 2. Keep the complete input directory and Snakemake metadata available for incremental reruns.
 
 ## Numerical interpretation

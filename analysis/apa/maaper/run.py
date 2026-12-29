@@ -15,6 +15,8 @@ import yaml
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
+# workflow.run reads config/pipeline.yaml at import time.
+os.chdir(ROOT)
 sys.path.insert(0, str(ROOT))
 from workflow.run import CAP, bounded, digest, fetch, CONFIG
 
@@ -46,6 +48,29 @@ def references():
           ARCHIVE, CFG["archive_sha256"])
     fetch("https://raw.githubusercontent.com/Vivianstats/data-pkg/main/MAAPER/PolyA_DB/"
           "mouse.PAS.mm10.rds", PAS, CFG["pas_sha256"])
+
+
+def ensure_genome_data():
+    # The locked Bioconda package delegates installation to a post-link hook.
+    # Probe R itself, since a working installation may already be available.
+    probe = ["Rscript", "--vanilla", "-e", """
+        if (!length(find.package("GenomeInfoDbData", quiet=TRUE))) quit(status=2)
+        loadNamespace("GenomeInfoDbData")
+        loadNamespace("GenomeInfoDb")
+        message("GenomeInfoDbData ", packageVersion("GenomeInfoDbData"), " at ",
+                find.package("GenomeInfoDbData"))
+    """]
+    status = subprocess.run(probe).returncode
+    if status == 2:
+        archive = WORK / "references/GenomeInfoDbData_1.2.11.tar.gz"
+        fetch("https://bioconductor.org/packages/3.18/data/annotation/src/contrib/" + archive.name,
+              archive, "311fe287842e6161f24fc1faaa824a6d5ce88afcbf4c0203f5e309456e667bc2")
+        with tempfile.TemporaryDirectory(dir=WORK) as tmp:
+            subprocess.run(["R", "CMD", "INSTALL", "--library=" + tmp, archive], check=True)
+            Path(tmp, "GenomeInfoDbData").rename(LIB / "GenomeInfoDbData")
+        subprocess.run(probe, check=True)
+    elif status:
+        raise subprocess.CalledProcessError(status, probe)
 
 
 def install():
@@ -107,8 +132,14 @@ def provenance(action, start, budget):
     tmp.replace(path)
 
 
+def enter_scope(cap):
+    # A scope inherits the caller's Pixi environment. Reuse its interpreter.
+    os.environ["MAAPER_SCOPED"] = "1"
+    subprocess.run(["systemd-run", "--user", "--scope", "-p", f"MemoryMax={cap}",
+                    sys.executable, HERE / "run.py", *sys.argv[1:]], cwd=ROOT, check=True)
+
+
 def main():
-    os.chdir(ROOT)
     parser = argparse.ArgumentParser()
     parser.add_argument("action", choices=["test", "check", "pilot", "qc", "figure"])
     parser.add_argument("--dry-run", action="store_true")
@@ -121,9 +152,7 @@ def main():
     if not bounded(cap):
         if os.getenv("MAAPER_SCOPED") or not shutil.which("systemd-run"):
             sys.exit(f"Verified cgroup v2 memory.max <= {cap} bytes required")
-        os.environ["MAAPER_SCOPED"] = "1"
-        subprocess.run(["systemd-run", "--user", "--scope", "-p", f"MemoryMax={cap}",
-                        sys.executable, __file__, *sys.argv[1:]], check=True)
+        enter_scope(cap)
         return
     budget = min(200000, cap * 11 // 12 // 1000000)
     os.environ["MAAPER_BUDGET_MB"] = str(budget)
@@ -136,10 +165,13 @@ def main():
     os.environ["TMPDIR"] = str(tmp)
     os.environ["MAAPER_PYTHON"] = sys.executable
     LIB.mkdir(parents=True, exist_ok=True)
+    if not args.dry_run and args.action != "figure":
+        ensure_genome_data()
     if args.action == "test":
+        subprocess.run([sys.executable, HERE / "tests/test_launcher.py"], check=True)
         references()
         with tempfile.TemporaryDirectory() as directory:
-            os.environ["R_LIBS_USER"] = directory
+            os.environ["R_LIBS_USER"] = os.pathsep.join([directory, str(LIB.resolve())])
             subprocess.run(["R", "CMD", "INSTALL", "--library=" + directory, ARCHIVE], check=True)
             subprocess.run(["Rscript", "--vanilla", HERE / "check.R", directory], check=True)
             subprocess.run([sys.executable, HERE / "tests/test.py"], check=True)
