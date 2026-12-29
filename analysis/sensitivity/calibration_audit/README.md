@@ -204,3 +204,109 @@ change's sample and gene. Missing and infinite values remain explicit,
 with their transitions counted separately. A zero lower rate bound can
 correspond to an infinite upper half-life bound. Adjusted read support
 can differ because dropout normalization also changes `n`.
+
+## F100 final comparison
+
+Run from the repository root after the completed factorial audit. Keep the
+original `attempts.tsv`, `revision.txt`, `factorial.tsv`, production rate,
+fraction, kinetic and stability tables, staged configuration, parameters
+and M25 GTF in place. Supply the original local
+`reference/figure1/historical/genes.tsv` separately if absent. Its SHA-256
+is `707012d89490560028e2c9c2a2576d0a4d5ea808870dcac0b3e93090c31a6e3e`.
+Keep this restricted input outside Git.
+
+```bash
+pixi install --locked
+pixi run calibration-audit --test --f100
+pixi run calibration-audit --f100
+```
+
+The fixture uses 40 synthetic genes and 15 libraries. It runs the
+stability replay when limma is installed. The server run requires limma.
+Only the server run publishes files, under
+`results/qc/calibration_audit/f100/`. The earlier F111 output stays in
+the parent directory. The candidate comes directly from the saved F100 rows.
+The audit checks all 15 starts and controls, convergence, the strict
+objective screen, component ordering and the score on the current counts.
+No grid search, alignment or preprocessing runs in this comparison.
+
+The existing downstream checks apply to the reconstructed production branch.
+The comparison allows numerical differences between F100 and production.
+The original raw stability results must also reproduce within R
+`all.equal` tolerance 1e-6, including the calls. The audit evaluates the
+kinetics section of `workflow/models.R` in memory with local table input
+and output functions. It runs the paired raw and reference-centered
+models and the five-day omnibus model. The paired effects are log2
+half-life changes, so positive values indicate apparent stabilization.
+The upper half-life interval can change from finite to infinite when
+the lower degradation bound reaches zero. Such a transition can change
+support even when the point estimate barely moves.
+
+**Retrieve these files first**
+
+- `calibration.tsv`, `downstream_summary.tsv`, `downstream_dropout.tsv`
+  and `parity_*.tsv` give the rates, numerical differences, boundary
+  transitions and production reconstruction checks. Signed differences
+  are F100 minus production. The four compressed downstream tables
+  retain individual raw and adjusted estimates and uncertainty.
+- `support_summary.tsv` counts sample-level gains and losses and their
+  overlap with zero and infinite bound changes. `eligibility_summary.tsv`
+  counts genes with at least two matched usable pairs per comparison,
+  including day 3 versus day 1. `five_days` requires at least two usable
+  observations at each stage. `all_15` is the complete reference set.
+  The adjusted checks use adjusted read support and are descriptive.
+  `support.tsv.gz` and `eligibility.tsv.gz` retain the gene-level flags.
+- `hallmark_eligibility.tsv`, `hallmark_medians.tsv`, `hallmark_series.tsv`,
+  `hallmark_interaction.tsv` and `adipoq.tsv` give fixed-set coverage,
+  sample medians, individual matched ratios, geometric fold changes,
+  exploratory two-sided t tests and intervals on log2 changes (df=2),
+  and all 15 Adipoq estimates per branch and stage. The complete
+  181 and 127 sets include the three shared genes. The audit requires
+  one versioned M25 gene per symbol with all 15 observations. It does
+  not screen the medians by kinetic eligibility. `hallmark_genes.tsv.gz`
+  contains the individual rates.
+- `stability_summary.tsv`, `stability_calls.tsv` and
+  `stability_overall_summary.tsv` distinguish changes in tested genes,
+  direction, BH significance and thresholded calls. Gains and losses of
+  significance count genes tested in both branches. The production call
+  also requires a 1.5-fold change. The compressed stability tables give
+  gene-level results. Only the four baseline contrasts have paired
+  production tests. Day 3 versus day 1 has a support check and the
+  separate Hallmark interaction.
+
+### Proposed source patch for review only
+
+The pinned EZbakR commit `9323b0a7fd82c02e030a464ae4b8997b97ac2531`
+has one joint-rate optimizer call in `R/Fractions.R` at lines 2570–2572.
+The minimal change is one argument to that call:
+
+```diff
+     fit <- stats::optim(par = init, fn = fn_3d,
+                         hessian = TRUE,
++                        control = list(factr = 1e4),
+                         method = "L-BFGS-B", lower = lower_bound, upper = upper_bound)
+```
+
+The unmodified file has SHA-256
+`9161e641cc5c9c12b89f9a2493f9fb089d3a36817aff96e45b6ef2733d934ae6`.
+The proposed bytes have SHA-256
+`4c684f5940554e00a8e5bbb06ae2e1c6445555f6935bc1488ab1aa4f65da2d15`.
+The modified hash was calculated in memory. No patch has been applied.
+This changes the stopping tolerance for **all joint two-rate fits** in
+that package build. It leaves the fixed-background and known-rate
+branches alone. It does not change the likelihood, priors, bounds,
+initialization, derivative steps or iteration limit.
+
+If approved, retain the verified original archive and installation.
+Apply a tracked, context-checked patch to a fresh extracted copy,
+require exactly one match and verify both file hashes. Install the
+candidate into a separate R library, with a stamp covering the archive,
+patch and lock hashes. Use that library only for the candidate gene
+analysis. Call native `EstimateFractions()` on the same prefiltered
+counts with the production EB arguments. The method already estimates
+mutation rates internally. Confirm the resulting rates against F100
+and validate the downstream tables before switching production. Keep
+the unpatched library for the independent multistart and masking checks.
+Preserve the existing calibration audit's private-function guards
+against the unmodified package. The future production path would need
+to handle the existing multistart QC output contract explicitly.

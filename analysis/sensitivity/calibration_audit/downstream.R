@@ -9,6 +9,8 @@ if (fixture) {
 }
 
 keys <- c("sample","XF")
+candidate_label <- if (mode=="f100") "F100" else "B"
+candidate_setting <- if (mode=="f100") "F100" else "F111"
 extract_table <- function(obj, type) {
   tab <- as.data.table(package$EZget(obj,type=type))
   stopifnot(!anyDuplicated(tab,by=keys), !anyNA(tab[, ..keys]),
@@ -65,7 +67,7 @@ compare_tables <- function(reference, candidate, label, keep_detail=TRUE) {
     largest <- if (length(abs_delta)) which.max(abs(delta)) else NA_integer_
     if (keep_detail) {
       detail[[paste0(field,"_production")]] <<- a
-      detail[[paste0(field,"_B")]] <<- b
+      detail[[paste0(field,"_",candidate_label)]] <<- b
       detail[[paste0(field,"_delta")]] <<- delta
     }
     data.table(table=label,field=field,rows=length(a),finite_pairs=sum(finite),
@@ -80,12 +82,26 @@ compare_tables <- function(reference, candidate, label, keep_detail=TRUE) {
                max_abs=max_abs,max_relative=if (length(relative)) max(relative) else NA_real_,
                max_sample=reference$sample[largest],max_XF=reference$XF[largest])
   }))
+  if (candidate_label=="F100") setnames(stats,sub("_B$","_F100",names(stats)))
   list(detail=detail,stats=stats)
 }
 
 production_rates <- saved[,.(sample,pold=saved_pold,pnew=saved_pnew)]
-b_rates <- factorial[setting=="F111",.(sample,pold,pnew)]
-stopifnot(all(factorial[setting=="F111",convergence]==0))
+selected <- factorial[setting==candidate_setting]
+stopifnot(nrow(selected)==15L,all(selected$convergence==0),!anyDuplicated(selected$sample),
+          setequal(selected$sample,samples))
+if (mode=="f100") {
+  stopifnot(all(selected$factr==1e4 & selected$ndeps==1e-3 & selected$maxit==100L),
+            all(selected$within_1e5),all(selected$init_weight==0 & selected$init_rate1==-2 &
+                                        selected$init_rate2==-6.5))
+  for (i in seq_len(nrow(selected))) {
+    row <- selected[i]
+    x <- ordered(c(row$final_weight,row$final_rate1,row$final_rate2))
+    stopifnot(max(abs(plogis(x)-c(row$high_weight,row$pnew,row$pold)))<1e-10)
+  }
+  fwrite(selected,file.path(out,"calibration.tsv"),sep="\t",na="NA")
+}
+candidate_rates <- selected[,.(sample,pold,pnew)]
 production <- fit_branch(genes,production_rates)
 for (type in c("fractions","kinetics")) {
     current <- production[[paste0("raw_",type)]]
@@ -103,10 +119,11 @@ for (type in c("fractions","kinetics")) {
       stopifnot(isTRUE(all.equal(archive[[field]],current[[field]],tolerance=1e-6)))
     }
 }
-candidate <- fit_branch(genes,b_rates)
+candidate <- fit_branch(genes,candidate_rates)
 stopifnot(identical(production$raw_fractions$n,candidate$raw_fractions$n))
 dropout <- merge(production$dropout,candidate$dropout,by="sample",suffixes=c("_production","_B"))
 dropout[,delta := pdo_B-pdo_production]
+if (mode=="f100") setnames(dropout,"pdo_B","pdo_F100")
 fwrite(dropout,file.path(out,"downstream_dropout.tsv"),sep="\t",na="NA")
 metrics <- list()
 for (label in setdiff(names(production),"dropout")) {

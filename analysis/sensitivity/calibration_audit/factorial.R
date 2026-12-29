@@ -107,10 +107,11 @@ if (mode=="factorial" || fixture) {
 } else {
   factorial <- fread(file.path(previous_dir,"factorial.tsv"))
   check_prior_arms(factorial,attempts)
-  # Confirm the saved B fit still belongs to these masked counts.
+  # Confirm that the selected saved fit still belongs to these masked counts.
+  target <- if (mode=="f100") "F100" else "F111"
   for (prep in prepared) {
-    b <- factorial[setting=="F111" & sample==prep$data$sample[1]]
-    stopifnot(nrow(b)==1L,abs(prep$fn(c(b$final_weight,b$final_rate1,b$final_rate2))+
-                              b$logposterior)<1e-4)
+    row <- factorial[setting==target & sample==prep$data$sample[1]]
+    stopifnot(nrow(row)==1L,abs(prep$fn(c(row$final_weight,row$final_rate1,row$final_rate2))+
+                                row$logposterior)<1e-4)
   }
 }

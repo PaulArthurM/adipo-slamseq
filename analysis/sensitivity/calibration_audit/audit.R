@@ -10,7 +10,7 @@ source("workflow/multistart.R")
 
 # The launcher verifies the archive before supplying these four definitions.
 verified <- new.env(parent=baseenv())
-if (fixture && mode=="downstream") {
+if (fixture && mode %in% c("downstream","f100")) {
   for (pkg in c("dplyr","magrittr","rlang","purrr","tidyr","ggplot2")) {
     suppressPackageStartupMessages(library(pkg,character.only=TRUE))
   }
@@ -301,7 +301,7 @@ if (fixture) {
   cb <- rbindlist(lapply(seq_along(samples), function(i) {
     nT <- sample(8:20, 2000, replace=TRUE)
     TC <- rbinom(length(nT), nT, ifelse(runif(length(nT)) < i/30, .055, .0015))
-    gene <- if (mode=="downstream") sprintf("G%03d",rep(1:40,each=50)) else "gene"
+    gene <- if (mode %in% c("downstream","f100")) sprintf("G%03d",rep(1:40,each=50)) else "gene"
     data.table(sample=samples[i], XF=gene, nT, TC, n=1L)
   }))
   cb <- rbind(cb, cb[1, .(sample, XF="gene+other", nT, TC, n=100L)])
@@ -317,7 +317,7 @@ genes <- gene_counts(cb,samples)
 rm(cb)
 invisible(gc())
 libraries <- aggregate_reads(genes, samples)
-if (mode!="downstream") rm(genes)
+if (!mode %in% c("downstream","f100")) rm(genes)
 invisible(gc())
 prepared <- lapply(libraries, prepare_library)
 if (mode=="audit" || fixture) {
@@ -355,7 +355,8 @@ if (fixture) {
 }
 if (mode!="audit") {
   source(file.path(audit_dir,"factorial.R"))
-  if (mode=="downstream") source(file.path(audit_dir,"downstream.R"))
+  if (mode %in% c("downstream","f100")) source(file.path(audit_dir,"downstream.R"))
+  if (mode=="f100") source(file.path(audit_dir,"f100.R"))
   if (fixture) source(file.path(audit_dir,"test_extension.R"))
 } else {
   summary <- summarize(attempts,gates,saved)

@@ -69,9 +69,9 @@ def main():
     os.chdir(ROOT)
     args = sys.argv[1:]
     fixture = "--test" in args
-    modes = [arg[2:] for arg in args if arg in ("--factorial", "--downstream")]
+    modes = [arg[2:] for arg in args if arg in ("--factorial", "--downstream", "--f100")]
     if len(modes) > 1 or len(args) != len(modes) + int(fixture):
-        sys.exit("Usage: run.py [--test] [--factorial | --downstream]")
+        sys.exit("Usage: run.py [--test] [--factorial | --downstream | --f100]")
     mode = modes[0] if modes else "audit"
     config = yaml.safe_load(Path("config/pipeline.yaml").read_text())
     if config["EZbakR"] != REVISION or config["upstream"]["min_end_distance"] != 10:
@@ -96,10 +96,22 @@ def main():
                 sys.exit("Previous audit provenance differs from the current calibration")
             if not (OUTPUT / "attempts.tsv").is_file():
                 sys.exit("Missing previous calibration audit attempts.tsv")
-        if mode == "downstream":
+        if mode in ("downstream", "f100"):
             for path in (OUTPUT / "factorial.tsv", Path("results/fractions.tsv"), Path("results/kinetics.tsv")):
                 if not path.is_file():
                     sys.exit(f"Missing downstream input: {path}")
+        if mode == "f100":
+            membership = Path("reference/figure1/historical/genes.tsv")
+            if not membership.is_file():
+                sys.exit(f"Supply the original local Hallmark membership at {membership}")
+            if hashlib.sha256(membership.read_bytes()).hexdigest() != (
+                "707012d89490560028e2c9c2a2576d0a4d5ea808870dcac0b3e93090c31a6e3e"
+            ):
+                sys.exit("Unexpected historical Hallmark membership checksum")
+            for path in ("work/refs/gencode.vM25.annotation.gtf", "work/parameters.tsv",
+                         "results/stability.tsv", "results/stability_overall.tsv"):
+                if not Path(path).is_file():
+                    sys.exit(f"Missing F100 input: {path}")
         staged = yaml.safe_load(Path("work/upstream/config/config.yaml").read_text())
         if staged["min_end_distance"] != 10:
             sys.exit("Expected the staged 10-base mask")
@@ -107,11 +119,12 @@ def main():
         if Path("work/R/.EZbakR").read_text() != stamp:
             sys.exit("EZbakR installation stamp does not match the archive and lock")
     content = sys.stdin.buffer.read() if fixture and not archive.exists() else archive.read_bytes()
-    source = verified_source(content, full=fixture and mode == "downstream")
+    source = verified_source(content, full=fixture and mode in ("downstream", "f100"))
     for name in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS", "R_DATATABLE_NUM_THREADS"):
         os.environ[name] = "1"
-    OUTPUT.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=OUTPUT) as scratch:
+    destination = OUTPUT / "f100" if mode == "f100" else OUTPUT
+    destination.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=destination) as scratch:
         os.environ["TMPDIR"] = str(Path(scratch).resolve())
         subprocess.run(["Rscript", "--vanilla", str(HERE / "audit.R"), scratch,
                         "test" if fixture else "study", mode], input=source, text=True, check=True)
@@ -123,8 +136,8 @@ def main():
                 )
             for path in Path(scratch).iterdir():
                 if path.is_file():
-                    path.replace(OUTPUT / path.name)
-            print(f"Calibration audit written to {OUTPUT}")
+                    path.replace(destination / path.name)
+            print(f"Calibration audit written to {destination}")
 
 
 if __name__ == "__main__":
