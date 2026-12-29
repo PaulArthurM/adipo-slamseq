@@ -40,20 +40,73 @@ def select(results, requested, pad):
             continue
         # Convert GTF inclusive coordinates to zero-based half-open BAM intervals.
         r['left'], r['right'] = int(r['start'])-1, int(r['end'])
-        r['lo'], r['hi'] = max(0, r['left']-pad), r['right']+pad
         values = usage[r['region']]
         r['usage'] = np.array([float(values[s]) if values[s] not in ('NA','') else np.nan
                                for s in SAMPLES]).reshape(5,3)*100
-        r['depth'] = np.zeros((15, r['hi']-r['lo']+1), dtype=np.int32)
         selected[key].append(r)
     for key, rows in selected.items():
         if len(rows)<2:
             raise SystemExit(f'{key}: insufficient retained regions')
         rows.sort(key=lambda r: int(r['boundary']), reverse=rows[0]['strand']=='+')
+        lo = max(0, min(r['left'] for r in rows) - pad)
+        hi = max(r['right'] for r in rows) + pad
+        depth = np.zeros((len(SAMPLES), hi - lo + 1), dtype=np.int32)
         for i, r in enumerate(rows,1):
+            r.update(lo=lo, hi=hi, depth=depth)
             r['label'] = f'R{i}' + (' distal' if i==1 else '')
             r['name'] = names[key]
     return selected
+
+
+def annotate(ref, selected):
+    loci = {key: rows[0] for key, rows in selected.items()}
+    for locus in loci.values():
+        locus.update(exons=set(), ends=set())
+    with (ref / 'gencode.vM25.annotation.gtf').open() as gtf:
+        for line in gtf:
+            if line.startswith('#'):
+                continue
+            fields = line.split('\t')
+            if fields[2] not in ('exon', 'transcript'):
+                continue
+            locus = loci.get(fields[8].split('"')[1])
+            if locus is None:
+                continue
+            if (fields[0], fields[6]) != (locus['chrom'], locus['strand']):
+                raise ValueError(f"Annotation mismatch for {locus['XF']}")
+            start, end = map(int, fields[3:5])
+            if fields[2] == 'exon':
+                locus['exons'].add((start, end))
+            else:
+                locus['ends'].add(end if fields[6] == '+' else start)
+
+    # Scan each chromosome once without creating a FASTA index.
+    with pysam.FastxFile(str(ref / 'GRCm38.primary_assembly.genome.fa')) as fasta:
+        for record in fasta:
+            for locus in loci.values():
+                if locus['chrom'] != record.name:
+                    continue
+                sequence = record.sequence[locus['lo']:locus['hi']].upper()
+                motif = 'AATAAA' if locus['strand'] == '+' else 'TTTATT'
+                locus['motifs'] = [locus['lo'] + match.start() + 3.5
+                                   for match in re.finditer(motif, sequence)]
+    for key, locus in loci.items():
+        if not locus['exons'] or not locus['ends'] or 'motifs' not in locus:
+            raise ValueError(f'Missing M25 annotation or reference sequence for {key}')
+
+
+def annotation_track(ax, r):
+    ax.set_xlim(r['lo'] + .5, r['hi'] + .5)
+    ax.set_ylim(-.5, 2.5)
+    ax.set_yticks([2, 1, 0], ['M25 exons', '3′ ends', 'AAUAAA'], fontsize=8)
+    ax.tick_params(length=0)
+    ax.set_xticks([])
+    ax.spines[:].set_visible(False)
+    ax.hlines(2, r['lo'], r['hi'], color='#aebbc5', lw=.6)
+    for start, end in r['exons']:
+        ax.fill_between([start - .5, end + .5], 1.75, 2.25, color=INK)
+    ax.vlines(list(r['ends']), .65, 1.35, color='#8a3975', lw=1.6)
+    ax.vlines(r['motifs'], -.35, .35, color='#b56600', lw=1.4)
 
 
 def collect(bam, regions, index, bed, tmp):
@@ -88,22 +141,30 @@ def collect(bam, regions, index, bed, tmp):
     target.unlink()
 
 
-def page(r):
+def page(r, regions):
     depth = np.cumsum(r['depth'][:,:-1],axis=1,dtype=np.int32)
     peak = max(1,int(depth.max()))
     x = np.arange(r['lo']+1,r['hi']+1)
-    fig = plt.figure(figsize=(14,8))
+    fig = plt.figure(figsize=(16,10))
     grid = fig.add_gridspec(5,4,width_ratios=[1,1,1,1.15],left=.084,right=.97,
-                            top=.805,bottom=.19,hspace=.18,wspace=.23)
+                            top=.68,bottom=.17,hspace=.18,wspace=.23)
     fig.text(.042,.926,f"{r['name']}    /    {r['label']}    /    3′ UTR coverage",
              size=21,weight='bold',color=INK)
     locus = f"{r['chrom']}:{int(r['start']):,}–{int(r['end']):,}"
     direction = '←' if r['strand']=='-' else '→'
-    fig.text(.043,.873,f"mm10    {locus}    |    {r['strand']} strand  {direction}    |    {r['XF']}    |    Shading marks the tested region",color=INK,size=12)
+    fig.text(.043,.873,f"mm10    {locus}    |    {r['strand']} strand  {direction}    |    {r['XF']}    |    Blue shading marks the selected region",color=INK,size=12)
+    for j in range(3):
+        position = grid[0,j].get_position(fig)
+        annotation_track(fig.add_axes([position.x0, .735, position.width, .105]), regions[0])
     for i, y in enumerate(LABELS):
         for j,rep in enumerate('ABC'):
             ax=fig.add_subplot(grid[i,j])
-            ax.axvspan(r['left']+.5,r['right']+.5,color='#eaf0f4')
+            for region in regions:
+                ax.axvspan(region['left']+.5, region['right']+.5, color='#edf0f2')
+            ax.axvspan(r['left']+.5,r['right']+.5,color='#c7def0')
+            for end in regions[0]['ends']:
+                if r['lo'] < end <= r['hi']:
+                    ax.axvline(end, color='#8a3975', lw=.7, ls='--', zorder=3)
             ax.fill_between(x,depth[3*i+j],step='mid',color=COLORS[j],lw=.35)
             ax.set_xlim(x[0]-.5,x[-1]+.5)
             ax.set_ylim(0,peak*1.08)
@@ -141,6 +202,7 @@ def page(r):
         cell.set_edgecolor('white')
         cell.set_facecolor('#dae6ee' if i==0 else '#f0f5f7')
     fig.text(.386,.12,'Genomic position (bp)    /    Raw aligned read depth',ha='center',color=INK)
+    fig.text(.044,.09,'M25 exon union and transcript ends (purple). Gold ticks mark genomic AAUAAA matches on the gene strand, including introns and flanks.',color=INK)
     fig.text(.044,.065,'Coverage uses unique, same-strand primary alignments. The vertical scale is shared across the 15 tracks on this page.',color=INK)
     fig.text(.044,.03,'Usage comes from resolved terminal-region counts. Overlapping windows can show the same reads. Baseline d0 is displayed as day −2.',color=INK)
     return fig
@@ -158,7 +220,8 @@ def main():
     genes=(HERE/'priority.txt').read_text().split() if args.priority else args.genes or ['Nabp1','Mrpl15','Qsox1']
     results=args.root/'results'
     selected=select(results,genes,args.flank)
-    regions=[r for group in selected.values() for r in group]
+    annotate(args.root / 'work/refs', selected)
+    regions = [rows[0] for rows in selected.values()]
     out=results/'qc'/'utr_pileups'
     out.mkdir(parents=True,exist_ok=True)
     align=args.root/'work/upstream/results/align'
@@ -180,7 +243,7 @@ def main():
             for r in rows:
                 if not r['depth'].any():
                     print('WARNING: no matching coverage',r['region'])
-                fig=page(r)
+                fig=page(r, rows)
                 pdf.savefig(fig)
                 fig.savefig(out/(name+'_'+r['label'].split()[0]+'.png'),dpi=160)
                 plt.close(fig)
