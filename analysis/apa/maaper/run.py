@@ -141,7 +141,8 @@ def enter_scope(cap):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=["test", "check", "pilot", "qc", "figure"])
+    parser.add_argument("action", choices=["test", "check", "pilot", "qc", "figure",
+                                           "exploratory", "exploratory-coverage"])
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
     validate_design()
@@ -164,6 +165,18 @@ def main():
     tmp.mkdir(parents=True, exist_ok=True)
     os.environ["TMPDIR"] = str(tmp)
     os.environ["MAAPER_PYTHON"] = sys.executable
+    if args.action.startswith("exploratory"):
+        if args.dry_run:
+            sys.exit("Exploratory tasks read existing exports directly and have no DAG")
+        script = HERE / "exploratory.R"
+        coverage = OUT / "exploratory/coverage.tsv"
+        if args.action == "exploratory-coverage" or not coverage.exists():
+            from exploratory_coverage import extract
+            subprocess.run(["Rscript", "--vanilla", script, "prepare"], check=True)
+            extract(OUT, BAMS)
+        if args.action == "exploratory":
+            subprocess.run(["Rscript", "--vanilla", script], check=True)
+        return
     LIB.mkdir(parents=True, exist_ok=True)
     if not args.dry_run and args.action != "figure":
         ensure_genome_data()

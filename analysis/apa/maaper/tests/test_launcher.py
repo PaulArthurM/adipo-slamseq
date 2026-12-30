@@ -15,7 +15,8 @@ sys.path.insert(0, str(HERE))
 class LauncherTests(unittest.TestCase):
     def test_entry_points_from_both_directories(self):
         tasks = [
-            ["test"], ["check"], ["pilot", "--dry-run"], ["pilot"], ["figure"], ["qc"]
+            ["test"], ["check"], ["pilot", "--dry-run"], ["pilot"], ["figure"], ["qc"],
+            ["exploratory"], ["exploratory-coverage"]
         ]
         for cwd in (ROOT, HERE):
             for args in tasks:

@@ -46,3 +46,24 @@ The fit depends on the pinned package, reference, GTF, BAMs, indexes, native set
 Retrieve results/maaper/d3_vs_d1/figures/ in full, including Figure2_pilot.pdf, Figure2_pilot.svg, Figure2_pilot.png (450 dpi), Figure2_legend.md and panel_A.tsv through panel_F.tsv. Include the complete qc/, tables/ and provenance/ directories. Start with qc/summary.md, filtering_summary.tsv, fit_summary.tsv, failed_genes.tsv, reference_qc.tsv and training_summary.tsv. Inspect the unrestricted genes.tsv, pas.tsv and replicate_usage.tsv alongside tandem_utr.tsv, candidates.tsv and selected_loci.tsv. The native/ directory contains the unrounded RDS files, text exports, training log, session and BAM order for independent auditing. Keep the native files available on the server.
 
 The local synthetic fixture exercises both strands, splice gaps, BH eligibility, ambiguous IDs, sequence QC, locus ranking and empty candidate sets. The installed-package smoke test uses one single-site and one multi-site gene. Biological interpretation requires the server results.
+
+## Exploratory Figure 2
+
+Run from the repository root against the completed biological pilot. These tasks read existing tables and QC directly. The figure task uses an existing portable coverage table when present. Otherwise it extracts the two loci from the six indexed pilot BAMs. To refresh coverage explicitly, run the extraction task first.
+
+```sh
+pixi run --locked maaper-exploratory-coverage
+pixi run --locked maaper-exploratory
+pixi run --locked -m analysis/apa/maaper/pixi.toml python -m unittest discover -s analysis/apa/maaper/tests -p 'test_*.py' -v
+pixi run --locked -m analysis/apa/maaper/pixi.toml Rscript --vanilla analysis/apa/maaper/tests/exploratory.R
+```
+
+The R regression test uses the completed biological exports and disposable synthetic coverage. The Python test uses synthetic alignment blocks. The extractor checks indexed mapped totals against bam_qc.tsv before writing coverage.tsv. The renderer checks sample identities, denominators, strands and complete per-base windows. All exploratory outputs go under results/maaper/d3_vs_d1/exploratory/. The audit includes every eligible tandem gene and the original statistical annotations. The selected events are descriptive.
+
+For Mac rendering, copy exploratory/coverage.tsv into the same relative path alongside the pilot tables/ and qc/ directories. Use local R with data.table, yaml, ggplot2, patchwork and ggrepel. The Mac renderer uses Quartz for PDF and falls back to Quartz for PNG when ragg is unavailable. SVG requires svglite or pdftocairo on PATH.
+
+```sh
+Rscript --vanilla analysis/apa/maaper/exploratory.R
+```
+
+To regenerate selection tables and panel A–D data alone, append `prepare` to that R command. The original pilot figure and tables are independent of these commands.

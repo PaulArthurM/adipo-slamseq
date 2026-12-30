@@ -7,8 +7,6 @@ import subprocess
 import sys
 import tempfile
 
-import pysam
-
 
 def contexts(fasta, chrom, pos, strand):
     size = fasta.get_reference_length(chrom)
@@ -64,6 +62,8 @@ def writer(handle, columns):
 
 
 def sequence(path, qc, tables, bams):
+    import pysam
+
     with tempfile.TemporaryDirectory() as tmp:
         link = Path(tmp)/"reference.fa"
         link.symlink_to(path.resolve())
@@ -83,6 +83,8 @@ def sequence(path, qc, tables, bams):
 
 
 def tracks(qc, tables, bams):
+    import pysam
+
     loci = list(rows(tables/"selected_loci.tsv"))
     sizes = {x["chrom"]: int(x["size"]) for x in rows(qc/"chromosomes.tsv")}
     with (tables/"coverage.tsv").open("w") as handle:
