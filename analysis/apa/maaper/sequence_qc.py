@@ -33,13 +33,19 @@ def audit(fasta, row):
     return key + [count, count/20, tract, motif, count >= 12 or tract >= 6]
 
 
-def coverage(bam, chrom, lo, hi, strand, total):
+def coverage(bam, chrom, lo, hi, strand, total, starts=None):
     """Difference array over aligned blocks, excluding skipped and deleted bases."""
     changes = [0]*(hi-lo+2)
     for read in bam.fetch(chrom, lo-1, hi):
         if read.is_reverse != (strand == "-"):
             continue
-        for start, end in read.get_blocks():
+        blocks = read.get_blocks()
+        if starts is not None and blocks:
+            # First aligned base in transcriptional order, 1-based.
+            anchor = blocks[-1][1] if read.is_reverse else blocks[0][0] + 1
+            if lo <= anchor <= hi:
+                starts[anchor] += 1
+        for start, end in blocks:
             left, right = max(start, lo-1), min(end, hi)
             if left < right:
                 changes[left-lo+1] += 1

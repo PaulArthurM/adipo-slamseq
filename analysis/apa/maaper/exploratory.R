@@ -149,7 +149,8 @@ panel_b <- function(b,significant) {
                        expand=c(0,0))+
     labs(x="Genes (log scale)",y=NULL,caption=note)+
     theme(axis.ticks.y=element_blank(),axis.line.y=element_blank(),axis.text.y=element_text(size=7),
-          plot.caption=element_text(size=7,hjust=0,color="#354C60"))
+          plot.caption.position="plot",
+          plot.caption=element_text(size=7.5,hjust=0,color="#354C60"))
 }
 
 panel_c <- function(x) {
@@ -184,7 +185,9 @@ panel_d <- function(d) {
     scale_x_continuous(breaks=c(1:3,4:6+.22),labels=labels6,expand=c(0,.16),position="top")+
     scale_y_continuous(breaks=labels$row,labels=labels$symbol,expand=c(0,.5))+
     labs(x=NULL,y=NULL)+
-    theme(axis.text.y=element_text(size=5.5),axis.text.x=element_text(size=7),
+    theme(axis.text.y=element_text(size=6.25,color="#193448",margin=margin(r=4)),
+          axis.text.x=element_text(size=7),
+          plot.margin=margin(2,4,2,4),
           axis.ticks=element_blank(),axis.line=element_blank(),
           legend.position="right",legend.key.width=unit(2.5,"mm"),
           legend.key.height=unit(8,"mm"),legend.title=element_text(size=7),
@@ -282,8 +285,8 @@ render <- function(z,dir=destination) {
     for(i in 1:6) {
       row <- (i-1)%/%2+1
       left <- .025+.49*((i-1)%%2)
-      top <- c(.916,.66,.285)[row]
-      bottom <- c(.67,.298,.022)[row]
+      top <- c(.916,.668,.254)[row]
+      bottom <- c(.678,.266,.018)[row]
       label(LETTERS[i],left,top,11,TRUE)
       label(headers[i],left+.033,top,9,TRUE)
       if(nzchar(subtitles[i])) label(subtitles[i],left+.033,top-.019,7)
@@ -295,7 +298,7 @@ render <- function(z,dir=destination) {
   }
   name <- file.path(dir,"Figure2_exploratory")
   device <- function(ext,open,...) {
-    open(paste0(name,".",ext),width=180/25.4,height=235/25.4,bg="white",...)
+    open(paste0(name,".",ext),width=180/25.4,height=240/25.4,bg="white",...)
     on.exit(dev.off())
     draw()
   }

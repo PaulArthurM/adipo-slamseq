@@ -67,6 +67,16 @@ class CoverageTest(unittest.TestCase):
                         self.assertEqual(set(values), set(range(lo, hi + 1)))
                         self.assertEqual({k: v for k, v in values.items() if v},
                                          dict.fromkeys(nonzero, 0.5))
+                events = (out / "exploratory_selected_loci.tsv").read_text().splitlines()
+                (out / "exploratory_events.tsv").write_text(
+                    events[0] + "\tselected\n" + "".join(row + "\tTRUE\n" for row in events[1:]))
+                extract(root, bams, diagnostics=True)
+                diagnostic = list(rows(out / "diagnostic_coverage.tsv"))
+                self.assertEqual(len(diagnostic), len(records))
+                self.assertEqual([r.pop("read_starts") for r in diagnostic],
+                                 ["1" if int(r["position"]) == (1005 if r["strand"] == "-" else 1000)
+                                  else "0" for r in records])
+                self.assertEqual(diagnostic, records)
                 qc.write_text(qc.read_text().replace("2000000", "1999999"))
                 with self.assertRaisesRegex(ValueError, "retained count"):
                     extract(root, bams)

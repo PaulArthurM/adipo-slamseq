@@ -67,3 +67,18 @@ Rscript --vanilla analysis/apa/maaper/exploratory.R
 ```
 
 To regenerate selection tables and panel A–D data alone, append `prepare` to that R command. The original pilot figure and tables are independent of these commands.
+
+## Descriptive coverage and read-start diagnostics
+
+After exploratory selection, run from the repository root on Linux.
+
+```sh
+pixi run --locked maaper-exploratory-diagnostics
+pixi run --locked -m analysis/apa/maaper/pixi.toml Rscript --vanilla analysis/apa/maaper/tests/diagnostics.R
+```
+
+The task uses the six existing indexed pilot BAMs and exploratory_events.tsv. It writes diagnostic_coverage.tsv for all selected genes separately from the two-locus figure coverage.tsv. Copy diagnostic_coverage.tsv to the Mac alongside the existing exploratory tables and qc/bam_qc.tsv. Run `Rscript --vanilla analysis/apa/maaper/diagnostics.R` to regenerate the summaries. With just coverage.tsv this command reports the two available loci and marks the others as unavailable. The regression test uses the two-locus coverage.tsv.
+
+For each PAS the 100, 200, 300 and 500 nt windows include the PAS and the preceding width minus one bases in transcriptional order. Both windows must be disjoint, contain every base and fit within the shared terminal exon of the first supporting transcript recorded in the tandem table. The upstream window can include coding sequence. The 300 nt coordinate regression checks both loci separately from the transcript-filtered results. Cdk16 has only 278 nt available at the proximal site.
+
+Each library's distal fraction is the distal sum divided by the sum across both windows. The two measurements use integrated strand-specific CPM and counts of the first aligned base in transcriptional order, respectively. A zero denominator yields missing usage. The diagnostic_libraries.tsv table records eligibility and missingness. The diagnostic_pairs.tsv table compares D3 minus D1 changes with paired hard assignments. The diagnostic_genes.tsv table compares the mean of three matched changes with the condition-level mixture difference in percentage points. The diagnostic_summary.tsv table reports direction agreement, median absolute differences and sensitivity among genes measurable at all four widths. These descriptive measurements leave the original tests and selection intact.

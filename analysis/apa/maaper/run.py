@@ -142,7 +142,7 @@ def enter_scope(cap):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("action", choices=["test", "check", "pilot", "qc", "figure",
-                                           "exploratory", "exploratory-coverage"])
+                                           "exploratory", "exploratory-coverage", "exploratory-diagnostics"])
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
     validate_design()
@@ -169,6 +169,11 @@ def main():
         if args.dry_run:
             sys.exit("Exploratory tasks read existing exports directly and have no DAG")
         script = HERE / "exploratory.R"
+        if args.action == "exploratory-diagnostics":
+            from exploratory_coverage import extract
+            extract(OUT, BAMS, diagnostics=True)
+            subprocess.run(["Rscript", "--vanilla", HERE / "diagnostics.R"], check=True)
+            return
         coverage = OUT / "exploratory/coverage.tsv"
         if args.action == "exploratory-coverage" or not coverage.exists():
             from exploratory_coverage import extract

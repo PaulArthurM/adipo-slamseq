@@ -26,6 +26,7 @@ bioconductor-dexseq = "*"
 bioconductor-limma = "*"
 
 [tasks]
+maaper-exploratory-diagnostics = "pixi run --locked -m analysis/apa/maaper/pixi.toml pilot exploratory-diagnostics"
 maaper-exploratory = "pixi run --locked -m analysis/apa/maaper/pixi.toml pilot exploratory"
 maaper-exploratory-coverage = "pixi run --locked -m analysis/apa/maaper/pixi.toml pilot exploratory-coverage"
 maaper-test = "pixi run --locked -m analysis/apa/maaper/pixi.toml pilot test"
